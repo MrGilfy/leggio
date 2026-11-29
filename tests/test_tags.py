@@ -35,3 +35,9 @@ def test_suggestions_with_a_query_only_match_and_ignore_case():
 
 def test_suggestions_with_no_match_are_empty():
     assert suggest_tags(["Piano", "Violin"], [], "trumpet") == []
+
+
+def test_selected_tags_are_excluded_ignoring_case():
+    assert suggest_tags(["Piano", "Fortepiano"], ["piano"], "piano") == [
+        "Fortepiano"
+    ]

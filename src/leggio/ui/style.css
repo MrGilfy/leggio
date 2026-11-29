@@ -206,8 +206,9 @@
 }
 
 .tag-chip {
-  border-radius: 14px;
   min-height: 36px;
+  padding: 0 5px;
+  border-radius: 14px;
 }
 
 .tag-active {

@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tag editor row: selected tags as chips, with suggestions from the library."""
 
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
 import gi
 
-gi.require_version('Gtk', '4.0')
-gi.require_version('Adw', '1')
-from gi.repository import Adw, Gdk, Gtk
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk  # noqa: E402
 
 from ..tags import merge_tags, parse_tags, suggest_tags
 
@@ -13,22 +17,23 @@ from ..tags import merge_tags, parse_tags, suggest_tags
 class TagChip(Gtk.Button):
     """A tag shown as a clickable chip: add it, or remove it when selected."""
 
-    def __init__(self, tag_name, on_remove=None, active=True, on_activate=None):
+    __gtype_name__ = "LeggioTagChip"
+
+    def __init__(
+        self,
+        tag_name: str,
+        on_remove: Callable[[str], None] | None = None,
+        active: bool = True,
+        on_activate: Callable[[str], None] | None = None,
+    ) -> None:
         super().__init__()
         self.tag_name = tag_name
-        self.active = active
 
         self.add_css_class("card")
         self.add_css_class("tag-chip")
 
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-
-        label = Gtk.Label(label=tag_name)
-        label.set_margin_start(10)
-        label.set_margin_top(2)
-        label.set_margin_bottom(2)
-        box.append(label)
-
+        box.append(Gtk.Label(label=tag_name))
         self.set_child(box)
 
         if active:
@@ -46,13 +51,15 @@ class TagChip(Gtk.Button):
 class TagEditor(Adw.PreferencesRow):
     """Entry and chips for editing a score's tags."""
 
+    __gtype_name__ = "LeggioTagEditor"
+
     def __init__(
         self,
-        current_tags=None,
-        all_tags=None,
-        num_default_suggestions=3,
+        current_tags: Sequence[str] | None = None,
+        all_tags: Sequence[str] | None = None,
+        num_default_suggestions: int = 3,
         **kwargs,
-    ):
+    ) -> None:
         super().__init__(**kwargs)
 
         self.selected_tags = list(current_tags or [])
@@ -64,7 +71,8 @@ class TagEditor(Adw.PreferencesRow):
 
         self.entry = Adw.EntryRow(title="Add tags...")
         self.entry.set_hexpand(True)
-        self.entry.connect('changed', self.on_entry_changed)
+        self._changed_handler = self.entry.connect("changed", self.on_entry_changed)
+        self.entry.connect("entry-activated", self.on_entry_activated)
         self.main_box.append(self.entry)
 
         self.suggestion_list: list[str] = []
@@ -84,29 +92,29 @@ class TagEditor(Adw.PreferencesRow):
         )
         self.main_box.append(self.tag_flowbox)
 
-        # Enter adds the tag being typed; Tab reaches the suggestion chips.
-        key_controller = Gtk.EventControllerKey()
-        key_controller.connect('key-pressed', self.on_key_pressed)
-        key_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        self.entry.add_controller(key_controller)
-
         self.refresh_suggestions()
         self.refresh_tags()
 
-    def get_tags(self):
+    def get_tags(self) -> list[str]:
         """Selected tags plus any text typed but not yet added."""
         return merge_tags(self.selected_tags, parse_tags(self.entry.get_text()))
 
-    def add_tag(self, tag):
+    def add_tag(self, tag: str) -> None:
         """Add comma-separated tags from the entry or a suggestion chip."""
         tags = parse_tags(tag)
         if tags:
             self.selected_tags = merge_tags(self.selected_tags, tags)
             self.refresh_tags()
-        self.entry.set_text("")
+
+        # Clearing the entry would refresh suggestions too; do it once below.
+        self.entry.handler_block(self._changed_handler)
+        try:
+            self.entry.set_text("")
+        finally:
+            self.entry.handler_unblock(self._changed_handler)
         self.refresh_suggestions()
 
-    def remove_tag(self, tag):
+    def remove_tag(self, tag: str) -> None:
         """Remove a selected tag, ignoring case."""
         self.selected_tags = [
             name for name in self.selected_tags if name.casefold() != tag.casefold()
@@ -114,7 +122,7 @@ class TagEditor(Adw.PreferencesRow):
         self.refresh_tags()
         self.refresh_suggestions()
 
-    def refresh_tags(self):
+    def refresh_tags(self) -> None:
         """Redraw the selected tags as chips."""
         self.tag_flowbox.remove_all()
         for tag in self.selected_tags:
@@ -123,7 +131,7 @@ class TagEditor(Adw.PreferencesRow):
 
         self.tag_flowbox.set_visible(bool(self.selected_tags))
 
-    def refresh_suggestions(self):
+    def refresh_suggestions(self) -> None:
         """Offer matching tags, or the most-used ones when the entry is empty."""
         self.suggestion_list = suggest_tags(
             self.all_tags,
@@ -138,11 +146,8 @@ class TagEditor(Adw.PreferencesRow):
 
         self.tag_suggestion_flowbox.set_visible(bool(self.suggestion_list))
 
-    def on_entry_changed(self, entry):
+    def on_entry_changed(self, _entry: Adw.EntryRow) -> None:
         self.refresh_suggestions()
 
-    def on_key_pressed(self, controller, keyval, keycode, state):
-        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-            self.add_tag(self.entry.get_text())
-            return True
-        return False
+    def on_entry_activated(self, _row: Adw.EntryRow) -> None:
+        self.add_tag(self.entry.get_text())
