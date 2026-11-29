@@ -154,7 +154,7 @@
   background-color: #3584e4;
 }
 
-.bookmark-chip .chip-go .tag-chip {
+.bookmark-chip .chip-go {
   border-radius: 14px 0 0 14px;
 }
 
@@ -206,9 +206,11 @@
 }
 
 .tag-chip {
+  border-radius: 14px;
   min-height: 36px;
 }
 
 .tag-active {
-  background-color: #3584e4;
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
 }

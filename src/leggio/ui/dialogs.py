@@ -106,7 +106,12 @@ class MetadataDialog(Adw.Dialog):
         self.composer_row.set_text(score.composer or "")
         group.add(self.composer_row)
 
-        all_tags_sorted = [t[0] for t in sorted(self.db.all_tags(), key=lambda x: x[1])]
+        all_tags_sorted = [
+            name
+            for name, _count in sorted(
+                self.db.all_tags(), key=lambda item: item[1], reverse=True
+            )
+        ]
         self.tag_editor = TagEditor(list(score.tags), all_tags_sorted)
         group.add(self.tag_editor)
 
