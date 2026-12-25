@@ -108,6 +108,23 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.4.5" date="2026-12-25">
+      <description>
+        <p>Tagging is much quicker, and the viewer is more comfortable to
+        use.</p>
+        <ul>
+          <li>Tag suggestions while you type, thanks to Aaron Jenson</li>
+          <li>Tag several scores at once, or let a folder tag its scores</li>
+          <li>Choose how long the top bar stays; it no longer hides while you
+          use it</li>
+          <li>Open a single score straight from a setlist</li>
+          <li>Large PDFs load further ahead</li>
+          <li>The page overview shows whole pages again</li>
+          <li>The window can be maximized again after closing a score on
+          KDE</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.4" date="2026-11-10">
       <description>
         <p>Fixes for setlists, landscape scores and duplicate missing files.</p>
