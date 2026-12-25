@@ -205,9 +205,23 @@
   font-weight: bold;
 }
 
+/* Chips line up with the entry text above them, 12px into the row like
+   libadwaita's own; the flowbox children must not add to that. */
+.tag-chips {
+  padding: 12px;
+}
+
+.tag-chips flowbox + flowbox {
+  margin-top: 12px;
+}
+
+.tag-chips flowboxchild {
+  padding: 0;
+}
+
 .tag-chip {
   min-height: 36px;
-  padding: 0 5px;
+  padding: 0 12px;
   border-radius: 14px;
 }
 

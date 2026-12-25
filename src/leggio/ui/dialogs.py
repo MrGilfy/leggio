@@ -113,7 +113,7 @@ class MetadataDialog(Adw.Dialog):
             )
         ]
         self.tag_editor = TagEditor(list(score.tags), all_tags_sorted)
-        group.add(self.tag_editor)
+        self.tag_editor.add_to(group)
 
         info = Adw.ActionRow(title="File")
         info.set_subtitle(display_path(score.path))

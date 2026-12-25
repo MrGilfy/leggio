@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tag editor row: selected tags as chips, with suggestions from the library."""
+"""Tag editor rows: selected tags as chips, with suggestions from the library."""
 
 from __future__ import annotations
 
@@ -31,6 +31,8 @@ class TagChip(Gtk.Button):
 
         self.add_css_class("card")
         self.add_css_class("tag-chip")
+        # As wide as its name, not as its column in the flowbox.
+        self.set_halign(Gtk.Align.START)
 
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         box.append(Gtk.Label(label=tag_name))
@@ -48,52 +50,56 @@ class TagChip(Gtk.Button):
                 self.connect("clicked", lambda _btn: on_activate(self.tag_name))
 
 
-class TagEditor(Adw.PreferencesRow):
-    """Entry and chips for editing a score's tags."""
+class TagEditor:
+    """Entry and chips for editing a score's tags.
 
-    __gtype_name__ = "LeggioTagEditor"
+    Two rows of one preferences group: an AdwEntryRow only works directly
+    inside a GtkListBox, so the chips get a row of their own below it.
+    """
 
     def __init__(
         self,
         current_tags: Sequence[str] | None = None,
         all_tags: Sequence[str] | None = None,
         num_default_suggestions: int = 3,
-        **kwargs,
     ) -> None:
-        super().__init__(**kwargs)
-
         self.selected_tags = list(current_tags or [])
         self.all_tags = list(all_tags or [])
         self.num_default_suggestions = num_default_suggestions
 
-        self.main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.set_child(self.main_box)
-
         self.entry = Adw.EntryRow(title="Add tags...")
-        self.entry.set_hexpand(True)
         self._changed_handler = self.entry.connect("changed", self.on_entry_changed)
         self.entry.connect("entry-activated", self.on_entry_activated)
-        self.main_box.append(self.entry)
 
         self.suggestion_list: list[str] = []
-        self.tag_suggestion_flowbox = Gtk.FlowBox(
-            selection_mode=Gtk.SelectionMode.NONE,
-            max_children_per_line=10,
-            column_spacing=6,
-            row_spacing=6,
-        )
-        self.main_box.append(self.tag_suggestion_flowbox)
+        self.tag_suggestion_flowbox = self._chip_box()
+        self.tag_flowbox = self._chip_box()
 
-        self.tag_flowbox = Gtk.FlowBox(
-            selection_mode=Gtk.SelectionMode.NONE,
-            max_children_per_line=10,
-            column_spacing=6,
-            row_spacing=6,
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.add_css_class("tag-chips")
+        box.append(self.tag_suggestion_flowbox)
+        box.append(self.tag_flowbox)
+        # Not focusable or activatable itself: Tab goes straight to the chips.
+        self.chips_row = Adw.PreferencesRow(
+            activatable=False, focusable=False, child=box
         )
-        self.main_box.append(self.tag_flowbox)
 
         self.refresh_suggestions()
         self.refresh_tags()
+
+    @staticmethod
+    def _chip_box() -> Gtk.FlowBox:
+        return Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            max_children_per_line=10,
+            column_spacing=6,
+            row_spacing=6,
+        )
+
+    def add_to(self, group: Adw.PreferencesGroup) -> None:
+        """Append the editor's rows to a preferences group."""
+        group.add(self.entry)
+        group.add(self.chips_row)
 
     def get_tags(self) -> list[str]:
         """Selected tags plus any text typed but not yet added."""
@@ -130,6 +136,7 @@ class TagEditor(Adw.PreferencesRow):
             self.tag_flowbox.append(chip)
 
         self.tag_flowbox.set_visible(bool(self.selected_tags))
+        self._sync_chips_row()
 
     def refresh_suggestions(self) -> None:
         """Offer matching tags, or the most-used ones when the entry is empty."""
@@ -145,6 +152,11 @@ class TagEditor(Adw.PreferencesRow):
             self.tag_suggestion_flowbox.append(chip)
 
         self.tag_suggestion_flowbox.set_visible(bool(self.suggestion_list))
+        self._sync_chips_row()
+
+    def _sync_chips_row(self) -> None:
+        # Without any chips the row would be an empty strip.
+        self.chips_row.set_visible(bool(self.selected_tags or self.suggestion_list))
 
     def on_entry_changed(self, _entry: Adw.EntryRow) -> None:
         self.refresh_suggestions()
