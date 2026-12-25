@@ -66,7 +66,79 @@ def choose_folder(
     dialog.select_folder(parent, None, finished)
 
 
-class MetadataDialog(Adw.Dialog):
+class _FittedScroller(Gtk.ScrolledWindow):
+    """Scrolls a dialog's content, and tells how tall it wants to be."""
+
+    __gtype_name__ = "LeggioFittedScroller"
+
+    def __init__(self, content: Gtk.Widget, on_height: Callable[[int], None]):
+        super().__init__(propagate_natural_height=True)
+        self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.set_child(content)
+        self._content = content
+        self._on_height = on_height
+        self._height = 0
+
+    def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
+        Gtk.ScrolledWindow.do_size_allocate(self, width, height, baseline)
+        wanted = self._content.measure(Gtk.Orientation.VERTICAL, width)[1]
+        if wanted != self._height:
+            self._height = wanted
+            # Not from within the layout pass that found it out.
+            GLib.idle_add(self._on_height, wanted)
+
+
+class EditDialog(Adw.Dialog):
+    """Cancel and Save above some rows, only as tall as those need.
+
+    An AdwDialog keeps the height it opened with, while tag chips take more
+    or fewer lines as they are added and removed.
+    """
+
+    __gtype_name__ = "LeggioEditDialog"
+
+    def build(self, title: str, *groups: Adw.PreferencesGroup,
+              subtitle: str = "", save_label: str = "Save") -> None:
+        self.set_title(title)
+        self.set_content_width(460)
+
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda _b: self.close())
+        self.save_button = Gtk.Button(label=save_label)
+        self.save_button.add_css_class("suggested-action")
+        self.save_button.connect("clicked", self._on_save)
+
+        header = Adw.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(title=title, subtitle=subtitle))
+        header.pack_start(cancel)
+        header.pack_end(self.save_button)
+        header.set_show_end_title_buttons(False)
+        header.set_show_start_title_buttons(False)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.set_margin_top(12)
+        box.set_margin_bottom(18)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        for group in groups:
+            box.append(group)
+
+        self._scroller = _FittedScroller(box, self._fit_height)
+        view = Adw.ToolbarView()
+        view.add_top_bar(header)
+        view.set_content(self._scroller)
+        self.set_child(view)
+
+    def _fit_height(self, wanted: int) -> bool:
+        bars = self.get_child().get_height() - self._scroller.get_height()
+        self.set_content_height(bars + wanted)
+        return GLib.SOURCE_REMOVE
+
+    def _on_save(self, _button) -> None:
+        raise NotImplementedError
+
+
+class MetadataDialog(EditDialog):
     """Edit title, composer and tags.
 
     These live only in the database - the PDF on disk is never modified.
@@ -79,21 +151,6 @@ class MetadataDialog(Adw.Dialog):
         self.db = db
         self.score = score
         self.on_saved = on_saved
-
-        self.set_title("Edit Score")
-        self.set_content_width(460)
-
-        cancel = Gtk.Button(label="Cancel")
-        cancel.connect("clicked", lambda _b: self.close())
-        save = Gtk.Button(label="Save")
-        save.add_css_class("suggested-action")
-        save.connect("clicked", self._on_save)
-
-        header = Adw.HeaderBar()
-        header.pack_start(cancel)
-        header.pack_end(save)
-        header.set_show_end_title_buttons(False)
-        header.set_show_start_title_buttons(False)
 
         group = Adw.PreferencesGroup()
 
@@ -126,19 +183,8 @@ class MetadataDialog(Adw.Dialog):
         info.add_css_class("property")
         group.add(info)
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        box.set_margin_top(12)
-        box.set_margin_bottom(18)
-        box.set_margin_start(18)
-        box.set_margin_end(18)
-        box.append(group)
-
-        view = Adw.ToolbarView()
-        view.add_top_bar(header)
-        view.set_content(box)
-        self.set_child(view)
-
-        self.set_default_widget(save)
+        self.build("Edit Score", group)
+        self.set_default_widget(self.save_button)
 
     def _on_save(self, _button) -> None:
         default_title = clean_title(Path(self.score.path))
@@ -162,7 +208,7 @@ class MetadataDialog(Adw.Dialog):
         self.close()
 
 
-class BulkTagsDialog(Adw.Dialog):
+class BulkTagsDialog(EditDialog):
     """Edit the tags of several scores at once.
 
     Hands over what to add and what to remove, so the tags nobody touched
@@ -176,47 +222,15 @@ class BulkTagsDialog(Adw.Dialog):
         super().__init__()
         self.on_save = on_save
 
-        self.set_title("Edit Tags")
-        self.set_content_width(460)
-
-        cancel = Gtk.Button(label="Cancel")
-        cancel.connect("clicked", lambda _b: self.close())
-        save = Gtk.Button(label="Save")
-        save.add_css_class("suggested-action")
-        save.connect("clicked", self._on_save)
-
-        header = Adw.HeaderBar()
-        header.pack_start(cancel)
-        header.pack_end(save)
-        header.set_show_end_title_buttons(False)
-        header.set_show_start_title_buttons(False)
-
         self.tag_editor = BulkTagEditor(
             BulkTags(score.tags for score in scores), names_by_use(db.all_tags())
         )
-        count = "1 score" if len(scores) == 1 else f"{len(scores)} scores"
-        group = Adw.PreferencesGroup(
-            title=count,
-            description="Tags you don't change stay as they are on every score.",
-        )
+        group = Adw.PreferencesGroup()
         self.tag_editor.add_to(group)
-        group.set_margin_top(12)
-        group.set_margin_bottom(18)
-        group.set_margin_start(18)
-        group.set_margin_end(18)
-
-        # Many scores can have many different tags.
-        scroller = Gtk.ScrolledWindow()
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_propagate_natural_height(True)
-        # Room for a few more rows of chips: the dialog does not grow with them.
-        scroller.set_min_content_height(320)
-        scroller.set_child(group)
-
-        view = Adw.ToolbarView()
-        view.add_top_bar(header)
-        view.set_content(scroller)
-        self.set_child(view)
+        self.build(
+            "Edit Tags", group,
+            subtitle="1 score" if len(scores) == 1 else f"{len(scores)} scores",
+        )
 
     def _on_save(self, _button) -> None:
         add, remove = self.tag_editor.changes()
@@ -312,7 +326,7 @@ class SetlistDialog(Adw.Dialog):
         self.close()
 
 
-class FolderTagsDialog(Adw.Dialog):
+class FolderTagsDialog(EditDialog):
     """The tags a library folder gives to the new scores found in it."""
 
     __gtype_name__ = "LeggioFolderTagsDialog"
@@ -321,21 +335,6 @@ class FolderTagsDialog(Adw.Dialog):
                  on_save: Callable[[FolderTags], None], *, adding: bool = False):
         super().__init__()
         self.on_save = on_save
-
-        self.set_title("Add Folder" if adding else "Folder Tags")
-        self.set_content_width(460)
-
-        cancel = Gtk.Button(label="Cancel")
-        cancel.connect("clicked", lambda _b: self.close())
-        save = Gtk.Button(label="Add" if adding else "Save")
-        save.add_css_class("suggested-action")
-        save.connect("clicked", self._on_save)
-
-        header = Adw.HeaderBar()
-        header.pack_start(cancel)
-        header.pack_end(save)
-        header.set_show_end_title_buttons(False)
-        header.set_show_start_title_buttons(False)
 
         self.tag_editor = TagEditor(rule.tags, names_by_use(db.all_tags()))
         name = folder_name(folder) or display_path(folder)
@@ -353,25 +352,8 @@ class FolderTagsDialog(Adw.Dialog):
         subfolders = Adw.PreferencesGroup()
         subfolders.add(self.subfolders_row)
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        box.set_margin_top(12)
-        box.set_margin_bottom(18)
-        box.set_margin_start(18)
-        box.set_margin_end(18)
-        box.append(group)
-        box.append(subfolders)
-
-        scroller = Gtk.ScrolledWindow()
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_propagate_natural_height(True)
-        # Room for a few more rows of chips: the dialog does not grow with them.
-        scroller.set_min_content_height(320)
-        scroller.set_child(box)
-
-        view = Adw.ToolbarView()
-        view.add_top_bar(header)
-        view.set_content(scroller)
-        self.set_child(view)
+        self.build("Add Folder" if adding else "Folder Tags", group, subfolders,
+                   save_label="Add" if adding else "Save")
 
     def _on_save(self, _button) -> None:
         rule = FolderTags(

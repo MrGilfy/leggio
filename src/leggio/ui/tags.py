@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tag editor rows: selected tags as chips, with suggestions from the library."""
+"""Tags as chips: the editor rows of the dialogs, and the line on a card."""
 
 from __future__ import annotations
 
@@ -9,9 +9,68 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, Gtk, Pango  # noqa: E402
 
-from ..tags import BulkTag, BulkTags, merge_tags, parse_tags, suggest_tags
+from ..tags import (
+    BulkTag,
+    BulkTags,
+    fit_tags,
+    merge_tags,
+    parse_tags,
+    suggest_tags,
+    wrap_tags,
+)
+
+
+def _rectangle(x: int, y: int, width: int, height: int) -> Gdk.Rectangle:
+    rectangle = Gdk.Rectangle()
+    rectangle.x, rectangle.y = x, y
+    rectangle.width, rectangle.height = width, height
+    return rectangle
+
+
+class _WrapLayout(Gtk.LayoutManager):
+    """Chips one after the other, like words in a paragraph. A GtkFlowBox
+    lines them up in columns, where one long tag leaves room for only one."""
+
+    __gtype_name__ = "LeggioWrapLayout"
+
+    SPACING = 6
+
+    def do_get_request_mode(self, _widget):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def _lines(self, box, width: int):
+        """(line height, [(chip, chip width), ...]) for each line."""
+        chips = list(box)
+        widths = [c.measure(Gtk.Orientation.HORIZONTAL, -1)[1] for c in chips]
+        for line in wrap_tags(widths, width, self.SPACING):
+            sized = [(chips[i], min(widths[i], width)) for i in line]
+            yield max(
+                c.measure(Gtk.Orientation.VERTICAL, w)[1] for c, w in sized
+            ), sized
+
+    def do_measure(self, box, orientation, for_size):
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            sizes = [c.measure(orientation, -1)[:2] for c in box]
+            if not sizes:
+                return 0, 0, -1, -1
+            natural = sum(n for _m, n in sizes) + self.SPACING * (len(sizes) - 1)
+            return max(m for m, _n in sizes), natural, -1, -1
+        if for_size < 0:
+            for_size = self.do_measure(box, Gtk.Orientation.HORIZONTAL, -1)[1]
+        heights = [height for height, _line in self._lines(box, for_size)]
+        total = sum(heights) + self.SPACING * max(len(heights) - 1, 0)
+        return total, total, -1, -1
+
+    def do_allocate(self, box, width, _height, _baseline):
+        y = 0
+        for height, line in self._lines(box, width):
+            x = 0
+            for chip, chip_width in line:
+                chip.size_allocate(_rectangle(x, y, chip_width, height), -1)
+                x += chip_width + self.SPACING
+            y += height + self.SPACING
 
 
 class TagChip(Gtk.Button):
@@ -31,11 +90,9 @@ class TagChip(Gtk.Button):
 
         self.add_css_class("card")
         self.add_css_class("tag-chip")
-        # As wide as its name, not as its column in the flowbox.
-        self.set_halign(Gtk.Align.START)
 
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        box.append(Gtk.Label(label=tag_name))
+        box.append(Gtk.Label(label=tag_name, ellipsize=Pango.EllipsizeMode.END))
         self.set_child(box)
 
         if active:
@@ -45,7 +102,7 @@ class TagChip(Gtk.Button):
             if on_remove:
                 self.connect("clicked", lambda _btn: on_remove(self.tag_name))
         else:
-            self.set_tooltip_text("Click to add")
+            self.set_tooltip_text(f"Add {tag_name}")
             if on_activate:
                 self.connect("clicked", lambda _btn: on_activate(self.tag_name))
 
@@ -72,13 +129,13 @@ class TagEditor:
         self.entry.connect("entry-activated", self.on_entry_activated)
 
         self.suggestion_list: list[str] = []
-        self.tag_suggestion_flowbox = self._chip_box()
-        self.tag_flowbox = self._chip_box()
+        self.suggestion_box = self._chip_box()
+        self.tag_box = self._chip_box()
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.add_css_class("tag-chips")
-        box.append(self.tag_suggestion_flowbox)
-        box.append(self.tag_flowbox)
+        box.append(self.suggestion_box)
+        box.append(self.tag_box)
         # Not focusable or activatable itself: Tab goes straight to the chips.
         self.chips_row = Adw.PreferencesRow(
             activatable=False, focusable=False, child=box
@@ -88,13 +145,10 @@ class TagEditor:
         self.refresh_tags()
 
     @staticmethod
-    def _chip_box() -> Gtk.FlowBox:
-        return Gtk.FlowBox(
-            selection_mode=Gtk.SelectionMode.NONE,
-            max_children_per_line=10,
-            column_spacing=6,
-            row_spacing=6,
-        )
+    def _chip_box() -> Gtk.Box:
+        box = Gtk.Box()
+        box.set_layout_manager(_WrapLayout())
+        return box
 
     def add_to(self, group: Adw.PreferencesGroup) -> None:
         """Append the editor's rows to a preferences group."""
@@ -125,15 +179,18 @@ class TagEditor:
 
     def remove_tag(self, tag: str) -> None:
         """Remove a selected tag, ignoring case."""
-        self.selected_tags = [
-            name for name in self.selected_tags if name.casefold() != tag.casefold()
-        ]
+        self._deselect(tag)
         self.refresh_tags()
         self.refresh_suggestions()
 
+    def _deselect(self, tag: str) -> None:
+        self.selected_tags = [
+            name for name in self.selected_tags if name.casefold() != tag.casefold()
+        ]
+
     def refresh_tags(self) -> None:
         """Redraw the selected tags as chips."""
-        self._fill(self.tag_flowbox, [
+        self._fill(self.tag_box, [
             TagChip(tag_name=tag, on_remove=self.remove_tag)
             for tag in self.selected_tags
         ])
@@ -146,32 +203,35 @@ class TagEditor:
             self.entry.get_text(),
             self.num_default_suggestions,
         )
-        self._fill(self.tag_suggestion_flowbox, [
+        self._fill(self.suggestion_box, [
             TagChip(tag_name=tag, active=False, on_activate=self.add_tag)
             for tag in self.suggestion_list
         ])
 
-    def _fill(self, flowbox: Gtk.FlowBox, chips: Sequence[Gtk.Widget]) -> None:
+    def _fill(self, box: Gtk.Box, chips: Sequence[Gtk.Widget]) -> None:
         """Replace the chips. Keyboard focus stays at the same place in the
         list, rather than being lost with the chip that was used."""
-        index = 0
-        while (child := flowbox.get_child_at_index(index)) is not None:
-            if child.get_focus_child() is not None or child.has_focus():
-                break
-            index += 1
-        had_focus = child is not None
-        flowbox.remove_all()
+        old = list(box)
+        focused = [i for i, chip in enumerate(old)
+                   if chip.has_focus() or chip.get_focus_child() is not None]
+        for chip in old:
+            box.remove(chip)
         for chip in chips:
-            flowbox.append(chip)
-        flowbox.set_visible(bool(chips))
+            box.append(chip)
+        box.set_visible(bool(chips))
         self._sync_chips_row()
-        if had_focus and chips:
-            flowbox.get_child_at_index(min(index, len(chips) - 1)).grab_focus()
+        if focused:
+            if chips:
+                chips[min(focused[0], len(chips) - 1)].child_focus(
+                    Gtk.DirectionType.TAB_FORWARD
+                )
+            else:
+                self.entry.grab_focus()
 
     def _sync_chips_row(self) -> None:
         # Without any chips the row would be an empty strip.
         self.chips_row.set_visible(
-            self.tag_flowbox.get_visible() or self.tag_suggestion_flowbox.get_visible()
+            self.tag_box.get_visible() or self.suggestion_box.get_visible()
         )
 
     def on_entry_changed(self, _entry: Adw.EntryRow) -> None:
@@ -181,57 +241,29 @@ class TagEditor:
         self.add_tag(self.entry.get_text())
 
 
-class BulkTagChip(Gtk.Box):
-    """A tag in the bulk editor. Says on how many scores it is, or what
-    will happen to it, and has a button for each thing to do with it."""
+class PartialTagChip(Gtk.Box):
+    """A tag that only some of the scores have: its name adds it to all of
+    them, its x removes it from all."""
 
-    __gtype_name__ = "LeggioBulkTagChip"
+    __gtype_name__ = "LeggioPartialTagChip"
 
-    def __init__(
-        self,
-        tag: BulkTag,
-        on_add: Callable[[str], None],
-        on_remove: Callable[[str], None],
-        on_restore: Callable[[str], None],
-    ) -> None:
+    def __init__(self, tag: BulkTag, on_add: Callable[[str], None],
+                 on_remove: Callable[[str], None]) -> None:
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
-        self.tag_name = name = tag.name
-        self.set_halign(Gtk.Align.START)
-        for css_class in ("card", "tag-chip", "tag-bulk"):
-            self.add_css_class(css_class)
+        self.tag_name = tag.name
+        self.add_css_class("tag-partial")
 
-        if tag.remove:
-            self.add_css_class("tag-removed")
-            self._button(f"{name}  ·  remove from all", "edit-undo-symbolic",
-                         f"Keep {name} as it is", on_restore)
-        elif tag.add and tag.count:
-            self.add_css_class("tag-active")
-            self._button(f"{name}  ·  add to all", "edit-undo-symbolic",
-                         f"Keep {name} as it is", on_restore)
-        elif tag.on_all:
-            self.add_css_class("tag-active")
-            self._button(name, "window-close-symbolic",
-                         f"Remove {name} from all", on_remove)
-        else:
-            self.add_css_class("tag-partial")
-            self._button(f"{name}  ·  {tag.count} of {tag.total}", None,
-                         f"Add {name} to all", on_add)
-            self._button(None, "window-close-symbolic",
-                         f"Remove {name} from all", on_remove)
+        add = Gtk.Button()
+        add.set_child(Gtk.Label(label=f"{tag.name} ({tag.count} of {tag.total})",
+                                ellipsize=Pango.EllipsizeMode.END))
+        add.set_tooltip_text(f"Add {tag.name} to all")
+        add.connect("clicked", lambda _b: on_add(self.tag_name))
+        self.append(add)
 
-    def _button(self, text: str | None, icon: str | None, tooltip: str,
-                action: Callable[[str], None]) -> None:
-        button = Gtk.Button()
-        button.set_tooltip_text(tooltip)
-        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        if text is not None:
-            content.append(Gtk.Label(label=text, ellipsize=Pango.EllipsizeMode.END))
-        if icon is not None:
-            content.append(Gtk.Image.new_from_icon_name(icon))
-        button.set_child(content)
-        button.update_property([Gtk.AccessibleProperty.LABEL], [tooltip])
-        button.connect("clicked", lambda _b: action(self.tag_name))
-        self.append(button)
+        remove = Gtk.Button.new_from_icon_name("window-close-symbolic")
+        remove.set_tooltip_text(f"Remove {tag.name} from all")
+        remove.connect("clicked", lambda _b: on_remove(self.tag_name))
+        self.append(remove)
 
 
 class BulkTagEditor(TagEditor):
@@ -244,25 +276,94 @@ class BulkTagEditor(TagEditor):
     def _select(self, tags: list[str]) -> None:
         self.bulk.add(tags)
 
-    def remove_tag(self, tag: str) -> None:
+    def _deselect(self, tag: str) -> None:
         self.bulk.remove(tag)
-        self.refresh_tags()
-        self.refresh_suggestions()
-
-    def restore_tag(self, tag: str) -> None:
-        self.bulk.restore(tag)
-        self.refresh_tags()
-        self.refresh_suggestions()
 
     def changes(self) -> tuple[list[str], list[str]]:
         """(tags to add, tags to remove), with text typed but not added."""
         return self.bulk.changes(self.entry.get_text())
 
     def refresh_tags(self) -> None:
-        # Everything shown as a chip already is not suggested as well.
         self.selected_tags = self.bulk.names
-        self._fill(self.tag_flowbox, [
-            BulkTagChip(tag, on_add=self.add_tag, on_remove=self.remove_tag,
-                        on_restore=self.restore_tag)
+        self._fill(self.tag_box, [
+            TagChip(tag.name, on_remove=self.remove_tag) if tag.on_all
+            else PartialTagChip(tag, on_add=self.add_tag, on_remove=self.remove_tag)
             for tag in self.bulk.tags
         ])
+
+
+class _CardTagsLayout(Gtk.LayoutManager):
+    """Puts as many tags in one line as fit whole, then the rest's number."""
+
+    __gtype_name__ = "LeggioCardTagsLayout"
+
+    SPACING = 4
+
+    def do_get_request_mode(self, _widget):
+        return Gtk.SizeRequestMode.CONSTANT_SIZE
+
+    def do_measure(self, box, orientation, _for_size):
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return 0, 0, -1, -1         # takes what the card has
+        height = max(
+            child.measure(orientation, -1)[1] for child in (*box.labels, box.more)
+        )
+        return height, height, -1, -1
+
+    def do_allocate(self, box, width, height, _baseline):
+        horizontal = Gtk.Orientation.HORIZONTAL
+        widths = [label.measure(horizontal, -1)[1] for label in box.labels]
+        more_width = box.more.measure(horizontal, -1)[1]
+        shown = fit_tags(widths, width, self.SPACING, more_width)
+
+        x = 0
+        for index, label in enumerate(box.labels):
+            label.set_child_visible(index in shown)
+            if index in shown:
+                label.size_allocate(_rectangle(x, 0, widths[index], height), -1)
+                x += widths[index] + self.SPACING
+
+        hidden = len(widths) - len(shown)
+        box.more.set_child_visible(hidden > 0)
+        if hidden:
+            # With no tag in front of it, "+2" would not say of what.
+            box.more.set_text(f"+{hidden}" if shown else
+                              "1 tag" if hidden == 1 else f"{hidden} tags")
+            box.more.size_allocate(
+                _rectangle(x, 0, max(width - x, more_width), height), -1
+            )
+
+
+class CardTags(Gtk.Box):
+    """A score's tags on its library card: one quiet line, not clickable."""
+
+    __gtype_name__ = "LeggioCardTags"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.set_layout_manager(_CardTagsLayout())
+        self.labels: list[Gtk.Label] = []
+        self._tags: tuple[str, ...] = ()
+        # Unlike a label's, an inscription's size does not depend on its
+        # text, so the text can be set once it is known what fits.
+        self.more = Gtk.Inscription(min_chars=3, nat_chars=3)
+        self.more.add_css_class("card-tags-more")
+        self.append(self.more)
+        self.set_visible(False)
+
+    def set_tags(self, tags: Sequence[str]) -> None:
+        if tuple(tags) == self._tags:
+            return
+        self._tags = tuple(tags)
+        for label in self.labels:
+            self.remove(label)
+        self.labels = []
+        for tag in self._tags:
+            label = Gtk.Label(label=tag)
+            label.add_css_class("card-tag")
+            self.insert_child_after(
+                label, self.labels[-1] if self.labels else None
+            )
+            self.labels.append(label)
+        self.set_tooltip_text(", ".join(self._tags))
+        self.set_visible(bool(self._tags))

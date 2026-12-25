@@ -9,9 +9,11 @@ from typing import Callable, Optional
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
 from .store import ScoreObject
+from .tags import CardTags
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +45,6 @@ class ScoreCard(Gtk.Box):
         placeholder = Gtk.Image.new_from_icon_name("text-x-generic-symbolic")
         placeholder.set_pixel_size(48)
         placeholder.add_css_class("card-thumb-placeholder")
-        placeholder.set_vexpand(True)
         self._stack.add_named(placeholder, "placeholder")
 
         self._picture = Gtk.Picture()
@@ -75,7 +76,13 @@ class ScoreCard(Gtk.Box):
         self._check.set_visible(False)
         overlay.add_overlay(self._check)
 
-        self.append(overlay)
+        # A card with fewer lines of text than its neighbours keeps the space
+        # below them. The picture would take it, being larger than shown.
+        self.append(Adw.Clamp(
+            orientation=Gtk.Orientation.VERTICAL,
+            maximum_size=THUMB_HEIGHT, tightening_threshold=THUMB_HEIGHT,
+            vexpand=False, child=overlay,
+        ))
 
         self._title = Gtk.Label(xalign=0.0)
         self._title.add_css_class("card-title")
@@ -91,6 +98,9 @@ class ScoreCard(Gtk.Box):
         self._composer.set_ellipsize(Pango.EllipsizeMode.END)
         self._composer.set_max_width_chars(1)
         self.append(self._composer)
+
+        self._tags = CardTags()
+        self.append(self._tags)
 
         # Right-click opens the menu. Ctrl+click and a long press on a
         # touchscreen select; the selection bar has the menu for touch.
@@ -157,10 +167,9 @@ class ScoreCard(Gtk.Box):
         self._title.set_text(score.title)
         self._title.set_tooltip_text(f"{score.title}\n{score.path}")
 
-        subtitle = score.composer or "Unknown composer"
-        if score.tags:
-            subtitle = f"{subtitle}  ·  {', '.join(score.tags)}"
-        self._composer.set_text(subtitle)
+        self._composer.set_text(score.composer or "")
+        self._composer.set_visible(bool(score.composer))
+        self._tags.set_tags(score.tags)
 
         if score.page_count:
             self._pages.set_text(

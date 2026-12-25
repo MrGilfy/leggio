@@ -758,12 +758,10 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
     def _sync_controls(self) -> None:
         width, height = self._device_size()
         count = self._page_count()
-        if len(self.scores) > 1:
-            title = f"{self.index + 1}/{len(self.scores)}  ·  {self.score.title}"
-        else:
-            title = self.score.title
+        in_setlist = len(self.scores) > 1
         self.control_bar.sync(
-            title=title,
+            title=self.score.title,
+            position=f"{self.index + 1} of {len(self.scores)}" if in_setlist else "",
             page_text=f"{self.page + 1} / {count}" if count else "—",
             fit_width=self.fit == "width",
             half=self.half,

@@ -207,7 +207,12 @@ class PageOverview(Gtk.Box):
         for bookmark in bookmarks:
             chip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
             chip.add_css_class("bookmark-chip")
-            go = Gtk.Button(label=f"{bookmark.name}  ·  p. {bookmark.page + 1}")
+            text = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            text.append(Gtk.Label(label=bookmark.name))
+            page = Gtk.Label(label=f"page {bookmark.page + 1}")
+            page.add_css_class("chip-page")
+            text.append(page)
+            go = Gtk.Button(child=text)
             go.add_css_class("chip-go")
             go.set_tooltip_text(f"Go to “{bookmark.name}”")
             go.connect("clicked", self._on_bookmark_chosen, bookmark)

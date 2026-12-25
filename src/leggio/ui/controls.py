@@ -35,7 +35,7 @@ def _toggle(icon: str, tooltip: str, callback: Callable) -> Gtk.ToggleButton:
 
 
 class ControlBar(Gtk.Box):
-    """back · title · page · fit · half · spread · night · rotate · crop · zoom"""
+    """Back, place in the setlist, title, page, then the view and tool buttons."""
 
     __gtype_name__ = "LeggioControlBar"
 
@@ -47,6 +47,10 @@ class ControlBar(Gtk.Box):
 
         self.append(_button("leggio-back-symbolic", "Back to library (Esc)",
                             viewer.close_viewer))
+
+        self.position = Gtk.Label()
+        self.position.add_css_class("viewer-page")
+        self.append(self.position)
 
         self.title = Gtk.Label(xalign=0.0)
         self.title.add_css_class("viewer-title")
@@ -100,12 +104,14 @@ class ControlBar(Gtk.Box):
                             viewer.zoom_reset))
         self.append(_button("leggio-zoom-in-symbolic", "Zoom in", viewer.zoom_in))
 
-    def sync(self, title: str, page_text: str, fit_width: bool,
+    def sync(self, title: str, position: str, page_text: str, fit_width: bool,
              half: bool, night: bool, spread: bool) -> None:
         # Guard against the toggled handlers firing back into the viewer
         # while we are only reflecting its state.
         self._updating = True
         self.title.set_text(title)
+        self.position.set_text(position)
+        self.position.set_visible(bool(position))
         self.page_label.set_text(page_text)
         self.fit_button.set_active(fit_width)
         self.half_button.set_active(half)

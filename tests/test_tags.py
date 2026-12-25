@@ -3,10 +3,12 @@
 
 from leggio.tags import (
     BulkTags,
+    fit_tags,
     merge_tags,
     names_by_use,
     parse_tags,
     suggest_tags,
+    wrap_tags,
 )
 
 
@@ -60,12 +62,12 @@ def bulk():
 
 
 def shown(tags):
-    return [(t.name, t.count, t.on_all, t.on_some) for t in tags.tags]
+    return [(t.name, t.count, t.on_all) for t in tags.tags]
 
 
 def test_bulk_tells_tags_on_all_scores_from_tags_on_some():
     assert shown(bulk()) == [
-        ("Piano", 3, True, False), ("Bach", 2, False, True), ("Duet", 1, False, True),
+        ("Piano", 3, True), ("Bach", 2, False), ("Duet", 1, False),
     ]
 
 
@@ -87,16 +89,20 @@ def test_bulk_adding_a_tag_every_score_has_is_no_change():
     assert tags.changes() == ([], [])
 
 
-def test_bulk_restore_goes_back_to_untouched():
+def test_bulk_a_removed_tag_is_gone_from_the_list():
+    tags = bulk()
+    tags.remove("Piano")
+    tags.remove("bach")
+    assert tags.names == ["Duet"]
+    assert tags.changes() == ([], ["Bach", "Piano"])
+
+
+def test_bulk_a_tag_added_to_all_can_still_be_removed():
     tags = bulk()
     tags.add(["Bach"])
-    tags.restore("Bach")
-    tags.remove("Duet")
-    tags.restore("Duet")
-    tags.remove("Piano")
-    tags.restore("Piano")
-    assert tags.changes() == ([], [])
-    assert shown(tags) == shown(bulk())
+    assert ("Bach", 2, True) in shown(tags)
+    tags.remove("Bach")
+    assert tags.changes() == ([], ["Bach"])
 
 
 def test_bulk_taking_back_a_new_tag_forgets_it():
@@ -123,4 +129,26 @@ def test_bulk_counts_text_not_added_yet_without_changing_the_chips():
 
 
 def test_bulk_does_not_count_a_repeated_tag_twice():
-    assert shown(BulkTags([("Bach", "BACH"), ()])) == [("Bach", 1, False, True)]
+    assert shown(BulkTags([("Bach", "BACH"), ()])) == [("Bach", 1, False)]
+
+
+def test_all_tags_of_a_card_show_if_they_fit():
+    assert fit_tags([40, 30, 30], 110, 5, 25) == [0, 1, 2]
+    assert fit_tags([], 110, 5, 25) == []
+
+
+def test_tags_that_do_not_fit_leave_room_for_their_number():
+    # Two would fit alone, but not with the "+1" behind them.
+    assert fit_tags([40, 40, 40], 109, 5, 25) == [0]
+    assert fit_tags([40, 40, 40], 115, 5, 25) == [0, 1]
+
+
+def test_a_tag_too_long_for_a_card_does_not_hide_the_others():
+    assert fit_tags([500, 40], 100, 5, 25) == [1]
+    assert fit_tags([500], 100, 5, 25) == []
+
+
+def test_tags_wrap_like_words_and_a_long_one_has_its_own_line():
+    assert wrap_tags([40, 40, 40], 100, 5) == [[0, 1], [2]]
+    assert wrap_tags([40, 500, 40, 55], 100, 5) == [[0], [1], [2, 3]]
+    assert wrap_tags([], 100, 5) == []

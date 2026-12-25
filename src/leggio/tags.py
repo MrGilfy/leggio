@@ -59,6 +59,40 @@ def suggest_tags(
     return [tag for tag in available if text in tag.casefold()]
 
 
+def fit_tags(widths: Sequence[int], available: int, spacing: int,
+             more: int) -> list[int]:
+    """Which tags to show in one line, by index; none is ever cut off.
+
+    Takes the tags' widths. If not all fit there must be room for a "+2" of
+    width `more` behind them. A tag too long for the line is passed over, so
+    that shorter ones after it still show.
+    """
+    if sum(widths) + spacing * (len(widths) - 1) <= available:
+        return list(range(len(widths)))
+    shown = []
+    left = available - more
+    for index, width in enumerate(widths):
+        if width + spacing <= left:
+            shown.append(index)
+            left -= width + spacing
+    return shown
+
+
+def wrap_tags(widths: Sequence[int], available: int,
+              spacing: int) -> list[list[int]]:
+    """Break tags into lines, by index. One too long gets a line of its own."""
+    lines: list[list[int]] = []
+    left = 0
+    for index, width in enumerate(widths):
+        if lines and width + spacing <= left:
+            lines[-1].append(index)
+            left -= width + spacing
+        else:
+            lines.append([index])
+            left = available - width
+    return lines
+
+
 def names_by_use(counted: Iterable[tuple[str, int]]) -> list[str]:
     """Tag names from (name, use count) pairs, most used first."""
     return [name for name, _n in sorted(counted, key=lambda t: t[1], reverse=True)]
@@ -78,11 +112,6 @@ class BulkTag:
     def on_all(self) -> bool:
         """Whether every score has it once the changes are saved."""
         return not self.remove and (self.add or self.count == self.total)
-
-    @property
-    def on_some(self) -> bool:
-        """Left as it is on every score, and not on all of them."""
-        return not self.remove and not self.on_all
 
 
 class BulkTags:
@@ -106,9 +135,9 @@ class BulkTags:
     @property
     def tags(self) -> list[BulkTag]:
         """Every tag to show: those on all scores first, then by name, with
-        the ones added just now at the end."""
+        the ones added just now at the end. Removed tags are not shown."""
         return sorted(
-            self._tags.values(),
+            (tag for tag in self._tags.values() if not tag.remove),
             key=lambda t: (t.count == 0, t.count < t.total,
                            t.name.casefold() if t.count else ""),
         )
@@ -136,19 +165,10 @@ class BulkTags:
             return
         tag.add, tag.remove = False, True
 
-    def restore(self, name: str) -> None:
-        """Back to how the scores have it now."""
-        tag = self._tags.get(name.casefold())
-        if tag is None:
-            return
-        if tag.count == 0:
-            del self._tags[name.casefold()]
-            return
-        tag.add = tag.remove = False
-
     def changes(self, typed: str = "") -> tuple[list[str], list[str]]:
         """(tags to add, tags to remove), counting text not yet added."""
         final = copy.deepcopy(self)
         final.add(parse_tags(typed))
         return ([tag.name for tag in final.tags if tag.add],
-                [tag.name for tag in final.tags if tag.remove])
+                sorted((tag.name for tag in final._tags.values() if tag.remove),
+                       key=str.casefold))
