@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -25,6 +26,8 @@ FLATPAK_INFO = Path("/.flatpak-info")
 
 # Set by xdg-document-portal on every file and folder it exports.
 HOST_PATH_XATTR = "user.document-portal.host-path"
+
+_PORTAL_ID = re.compile(r"/run/(user/\d+|flatpak)/doc/[^/]+/?")
 
 
 def in_flatpak() -> bool:
@@ -38,6 +41,15 @@ def host_path(path: os.PathLike | str) -> Optional[str]:
     except OSError:
         return None
     return os.fsdecode(raw.rstrip(b"\0")) or None
+
+
+def folder_name(path: os.PathLike | str) -> str:
+    """A folder's name as the user knows it, or "" if only the portal's own
+    name for it is known: /run/user/1000/doc/1a2b3c4d."""
+    real = host_path(path)
+    if real is None and _PORTAL_ID.fullmatch(str(path)):
+        return ""
+    return Path(real or path).name
 
 
 def display_path(path: os.PathLike | str) -> str:

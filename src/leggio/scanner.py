@@ -102,8 +102,10 @@ def find_same_file(path: Path, scores: Iterable[Score]) -> Optional[Score]:
     return None
 
 
-def index_file(db: Database, path: Path) -> Optional[int]:
-    """Add or refresh one PDF opened from outside the library; returns its id."""
+def index_file(db: Database, path: Path,
+               directories: Iterable[Path] = ()) -> Optional[int]:
+    """Add or refresh one PDF opened from the file manager; returns its id.
+    `directories` are the library folders, which it may be in."""
     try:
         stat = path.stat()
         document = open_document(path)
@@ -122,6 +124,7 @@ def index_file(db: Database, path: Path) -> Optional[int]:
         file_size=stat.st_size,
         file_mtime=stat.st_mtime,
         content_key=content_key(path),
+        in_library=any(is_under(str(path), root) for root in directories),
     )
     return score_id
 
@@ -252,4 +255,5 @@ class Scanner:
             # Anything not seen this pass is flagged, never deleted.
             result.missing = self.db.mark_missing_except(seen_ids)
             result.merged = self.db.merge_missing_duplicates()
+            self.db.settle_known()
         return result

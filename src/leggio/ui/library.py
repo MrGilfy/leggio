@@ -13,6 +13,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GObject, Gtk, Pango  # noqa: E402
 
+from ..folder_tags import replace_folder
 from ..models import CropRect, Score
 from ..sandbox import display_path
 from .dialogs import BulkTagsDialog, MetadataDialog, SetlistDialog, choose_folder
@@ -870,8 +871,7 @@ class LibraryPage(Adw.NavigationPage):
         [old] = self._unreachable
 
         def chosen(new: Path) -> None:
-            self.ctx.config.replace_directory(old, new)
-            self.ctx.config.save()
+            replace_folder(self.ctx.config, self.ctx.db, old, new)
             self.start_scan()
 
         choose_folder(self.ctx.window, chosen, title="Choose Library Folder",

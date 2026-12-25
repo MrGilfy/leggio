@@ -4,10 +4,17 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 import pytest
 
-from leggio.db import SCHEMA, SCHEMA_VERSION, Database
+from leggio.db import (
+    SCHEMA,
+    SCHEMA_VERSION,
+    TAGS_EDITED,
+    TAGS_SETTLED,
+    Database,
+)
 from leggio.links import Link, make_link
 from leggio.models import Annotation, Bookmark, CropRect
 
@@ -84,6 +91,59 @@ def test_schema_3_library_gains_bookmarks(tmp_path):
     db.close()
     with sqlite3.connect(path) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def test_library_from_0_4_4_is_migrated(tmp_path):
+    """tests/data/library-0.4.4.sql was written by Leggio 0.4.4 itself."""
+    path = tmp_path / "library.db"
+    dump = Path(__file__).parent / "data" / "library-0.4.4.sql"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(dump.read_text(encoding="utf-8"))
+        tables = ("tags", "score_tags", "setlists", "setlist_items",
+                  "annotations", "bookmarks")
+        before = {t: conn.execute(f"SELECT * FROM {t}").fetchall() for t in tables}
+        scores = conn.execute("SELECT * FROM scores").fetchall()
+        assert all(before.values()) and len(scores) == 3
+
+    for _ in range(2):          # and opening it again changes nothing more
+        db = Database(path)
+        aria, sonata, etude = db.all_scores()
+        assert aria.tags == ("Piano", "Rock & Pop", "Übung")
+        assert (sonata.tags, etude.tags) == (("Piano",), ())
+        assert (aria.title, aria.title_locked) == ("Goldberg Aria", True)
+        assert (aria.last_page, aria.last_offset, aria.night_mode) == (2, 0.5, True)
+        assert aria.crop == CropRect(0.1, 0.1, 0.9, 0.9)
+        [setlist] = db.all_setlists()
+        assert [s.id for s in db.setlist_scores(setlist.id)] == [sonata.id, aria.id]
+        assert [b.name for b in db.bookmarks_for(aria.id)] == ["Trio"]
+        assert db.annotated_pages(aria.id) == {0, 1}
+        assert len(db.links_for(sonata.id)) == 1
+        assert db.folder_tags() == {}
+        db.close()
+        with sqlite3.connect(path) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+            assert before == {
+                t: conn.execute(f"SELECT * FROM {t}").fetchall() for t in tables
+            }
+            # The old columns as they were, and the tags known as the user's.
+            now = conn.execute("SELECT * FROM scores").fetchall()
+            assert [row[:-1] for row in now] == scores
+            assert [row[-1] for row in now] == [
+                TAGS_EDITED, TAGS_EDITED, TAGS_SETTLED,
+            ]
+
+
+def test_an_interrupted_migration_is_finished(tmp_path):
+    path = tmp_path / "library.db"
+    dump = Path(__file__).parent / "data" / "library-0.4.4.sql"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(dump.read_text(encoding="utf-8"))
+        conn.execute("ALTER TABLE scores ADD COLUMN "
+                     "tags_state INTEGER NOT NULL DEFAULT 1")
+    Database(path).close()
+    with sqlite3.connect(path) as conn:
+        states = conn.execute("SELECT tags_state FROM scores ORDER BY id").fetchall()
+    assert states == [(TAGS_EDITED,), (TAGS_EDITED,), (TAGS_SETTLED,)]
 
 
 def test_reopening_keeps_data(tmp_path):

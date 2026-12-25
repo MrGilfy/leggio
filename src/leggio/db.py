@@ -10,19 +10,27 @@ that duplicates a live one, which is merged into it.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, Mapping, Optional, Sequence
 
+from .folder_tags import FolderTags, tags_for
 from .models import Annotation, Bookmark, CropRect, Score, Setlist
 from .tags import merge_tags
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+
+# scores.tags_state: whether the tags of library folders are still due, and
+# whose tags they are. Folder tags are given once, never by a later scan.
+TAGS_DUE = 0        # opened from outside; not in a library folder yet
+TAGS_SETTLED = 1    # as the folders gave them, or none
+TAGS_EDITED = 2     # changed by the user
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS scores (
@@ -49,7 +57,8 @@ CREATE TABLE IF NOT EXISTS scores (
   missing         INTEGER NOT NULL DEFAULT 0,
   title_locked    INTEGER NOT NULL DEFAULT 0,
   composer_locked INTEGER NOT NULL DEFAULT 0,
-  night_mode      INTEGER NOT NULL DEFAULT 0
+  night_mode      INTEGER NOT NULL DEFAULT 0,
+  tags_state      INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_scores_title       ON scores(title);
 CREATE INDEX IF NOT EXISTS idx_scores_composer    ON scores(composer);
@@ -109,6 +118,14 @@ CREATE TABLE IF NOT EXISTS bookmarks (
   created  REAL    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_bookmarks ON bookmarks(score_id, page);
+
+-- Tags for the new scores of a library folder (schema 5). By name, not by
+-- tags.id: a tag no score uses yet is not in that table.
+CREATE TABLE IF NOT EXISTS folder_tags (
+  path       TEXT    PRIMARY KEY,
+  tags       TEXT    NOT NULL,             -- JSON list of names
+  subfolders INTEGER NOT NULL DEFAULT 0    -- subfolder names are tags too
+);
 """
 
 # The only columns update_score() may set by name; keeps its dynamic SQL safe.
@@ -122,6 +139,7 @@ WRITABLE = frozenset({
 # Columns added after the first release: (name, definition).
 ADDED_COLUMNS = (
     ("night_mode", "INTEGER NOT NULL DEFAULT 0"),   # schema 3
+    ("tags_state", "INTEGER NOT NULL DEFAULT 1"),   # schema 5
 )
 
 
@@ -151,6 +169,12 @@ class Database:
         for name, definition in ADDED_COLUMNS:
             if name not in present:
                 conn.execute(f"ALTER TABLE scores ADD COLUMN {name} {definition}")
+        if version < 5:
+            # Up to here only the user could have put tags on a score.
+            conn.execute(
+                "UPDATE scores SET tags_state = ? "
+                "WHERE id IN (SELECT score_id FROM score_tags)", (TAGS_EDITED,)
+            )
         if version < SCHEMA_VERSION:
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
@@ -222,6 +246,7 @@ class Database:
         file_mtime: float,
         content_key: Optional[str],
         library_roots: Optional[Iterable[Path]] = None,
+        in_library: bool = True,
     ) -> tuple[int, bool]:
         """Insert, update or relink one scanned file.
 
@@ -231,6 +256,10 @@ class Database:
         `library_roots` are the folders a library scan covers. A score
         with the same content whose path is in none of them is relinked
         even though its old path still opens; see _relinkable().
+
+        A score gets the tags of its library folders here, when it first
+        appears in one: `in_library` says that this path is in one. After
+        that its tags are its own, wherever the file goes.
         """
         roots = None
         if library_roots is not None:
@@ -241,6 +270,7 @@ class Database:
                 "SELECT * FROM scores WHERE path = ?", (path,)
             ).fetchone()
 
+            relinked = False
             if row is None and content_key:
                 # A moved file keeps its row: relink one with the same
                 # fingerprint whose old path is gone, or no longer in the
@@ -254,6 +284,7 @@ class Database:
                 for candidate in candidates:
                     if self._relinkable(candidate["path"], roots):
                         row = candidate
+                        relinked = True
                         log.info("relinking %r -> %r", row["path"], path)
                         conn.execute(
                             "UPDATE scores SET path = ? WHERE id = ?",
@@ -264,13 +295,21 @@ class Database:
             if row is None:
                 cursor = conn.execute(
                     "INSERT INTO scores (path, title, composer, page_count, "
-                    "file_size, file_mtime, content_key, added, missing) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                    "file_size, file_mtime, content_key, added, missing, "
+                    "tags_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
                     (path, default_title, composer, page_count, file_size,
-                     file_mtime, content_key, time.time()),
+                     file_mtime, content_key, time.time(), TAGS_DUE),
                 )
+                score_id = int(cursor.lastrowid)
+                if in_library:
+                    self._settle_tags(score_id, path)
                 conn.commit()
-                return int(cursor.lastrowid), True
+                return score_id, True
+
+            if relinked and in_library and row["tags_state"] == TAGS_DUE:
+                # Opened from outside before, so new to the library. Inside
+                # a Flatpak that is any PDF opened from the file manager.
+                self._settle_tags(row["id"], path)
 
             updates = {
                 "page_count": page_count,
@@ -290,6 +329,27 @@ class Database:
             )
             conn.commit()
             return int(row["id"]), False
+
+    def _settle_tags(self, score_id: int, path: str) -> None:
+        """Give a score that is new to the library its folders' tags."""
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO score_tags (score_id, tag_id) VALUES (?, ?)",
+            [(score_id, tag_id)
+             for tag_id in self._tag_ids(tags_for(path, self.folder_tags()))],
+        )
+        self._conn.execute(
+            "UPDATE scores SET tags_state = ? WHERE id = ?",
+            (TAGS_SETTLED, score_id),
+        )
+
+    def settle_known(self) -> None:
+        """After a scan: a score that was known before its folder joined the
+        library is not new there. The user is asked about those instead."""
+        with self._lock, self._conn as conn:
+            conn.execute(
+                "UPDATE scores SET tags_state = ? "
+                "WHERE tags_state = ? AND missing = 0", (TAGS_SETTLED, TAGS_DUE)
+            )
 
     @staticmethod
     def _relinkable(old_path: str, roots: Optional[list[str]]) -> bool:
@@ -435,14 +495,24 @@ class Database:
             "AND b.name = bookmarks.name AND b.page = bookmarks.page)",
             (new_id, old_id, new_id),
         )
-        has_tags = conn.execute(
-            "SELECT 1 FROM score_tags WHERE score_id = ? LIMIT 1", (new_id,)
+        # A file that was copied and then deleted at its old place has moved:
+        # it keeps its own tags, not the ones its new folder gave the copy.
+        # Unless the user has changed the copy's since.
+        old_has_tags = conn.execute(
+            "SELECT 1 FROM score_tags WHERE score_id = ? LIMIT 1", (old_id,)
         ).fetchone()
-        if not has_tags:
+        if new["tags_state"] != TAGS_EDITED and (
+                old_has_tags or old["tags_state"] == TAGS_EDITED):
+            conn.execute("DELETE FROM score_tags WHERE score_id = ?", (new_id,))
             conn.execute(
                 "UPDATE score_tags SET score_id = ? WHERE score_id = ?",
                 (new_id, old_id),
             )
+            conn.execute(
+                "UPDATE scores SET tags_state = ? WHERE id = ?",
+                (max(old["tags_state"], TAGS_SETTLED), new_id),
+            )
+            self._drop_unused_tags()
         # A setlist keeps its place for the score, unless the live score
         # was added to that setlist as well.
         conn.execute(
@@ -467,12 +537,15 @@ class Database:
 
     def set_tags(self, score_id: int, names: Sequence[str]) -> None:
         with self._lock, self._conn as conn:
-            conn.execute("DELETE FROM score_tags WHERE score_id = ?", (score_id,))
-            conn.executemany(
-                "INSERT OR IGNORE INTO score_tags (score_id, tag_id) VALUES (?, ?)",
-                [(score_id, tag_id) for tag_id in self._tag_ids(names)],
+            wanted = set(self._tag_ids(names))
+            has = {r["tag_id"] for r in conn.execute(
+                "SELECT tag_id FROM score_tags WHERE score_id = ?", (score_id,)
+            )}
+            # Saving Edit Score without touching the tags is no edit of them.
+            self._write_tags(
+                [(score_id, tag_id) for tag_id in has - wanted],
+                [(score_id, tag_id) for tag_id in wanted - has],
             )
-            self._drop_unused_tags()
 
     def edit_tags(
         self,
@@ -504,14 +577,77 @@ class Database:
             wanted = self._tag_ids(add)
             deletes = [(i, t) for i in ids for t in unwanted if t in has[i]]
             inserts = [(i, t) for i in ids for t in wanted if t not in has[i]]
-            conn.executemany(
-                "DELETE FROM score_tags WHERE score_id = ? AND tag_id = ?", deletes
-            )
-            conn.executemany(
-                "INSERT INTO score_tags (score_id, tag_id) VALUES (?, ?)", inserts
-            )
-            self._drop_unused_tags()
-            return len({i for i, _tag in deletes + inserts})
+            return self._write_tags(deletes, inserts)
+
+    def add_tags(self, plan: Mapping[int, Sequence[str]]) -> int:
+        """Add each score's own list of tags, in one transaction. Returns how
+        many scores changed."""
+        with self._lock, self._conn as conn:
+            has = {
+                (r["score_id"], r["tag_id"])
+                for r in conn.execute("SELECT score_id, tag_id FROM score_tags")
+            }
+            known = {r["id"] for r in conn.execute("SELECT id FROM scores")}
+            names = merge_tags([], [n for tags in plan.values() for n in tags])
+            ids = dict(zip([n.casefold() for n in names], self._tag_ids(names),
+                           strict=True))
+            wanted = {
+                (score_id, ids[name.strip().casefold()])
+                for score_id, tags in plan.items() if score_id in known
+                for name in tags if name.strip()
+            }
+            return self._write_tags([], sorted(wanted - has))
+
+    def _write_tags(self, deletes: Sequence[tuple[int, int]],
+                    inserts: Sequence[tuple[int, int]]) -> int:
+        """Change (score id, tag id) pairs for the user; returns how many
+        scores that is. The caller holds the transaction."""
+        conn = self._conn
+        conn.executemany(
+            "DELETE FROM score_tags WHERE score_id = ? AND tag_id = ?", deletes
+        )
+        conn.executemany(
+            "INSERT INTO score_tags (score_id, tag_id) VALUES (?, ?)", inserts
+        )
+        changed = {score_id for score_id, _tag in (*deletes, *inserts)}
+        conn.executemany(
+            "UPDATE scores SET tags_state = ? WHERE id = ?",
+            [(TAGS_EDITED, score_id) for score_id in changed],
+        )
+        self._drop_unused_tags()
+        return len(changed)
+
+    # ----------------------------------------------------------- folder tags
+
+    def folder_tags(self) -> dict[str, FolderTags]:
+        """The library folders that give tags to their scores, by path."""
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM folder_tags").fetchall()
+        return {
+            r["path"]: FolderTags(tuple(json.loads(r["tags"])), bool(r["subfolders"]))
+            for r in rows
+        }
+
+    def set_folder_tags(self, folder: Path, rule: FolderTags) -> None:
+        """Set, or with an empty rule remove, what a folder gives."""
+        with self._lock, self._conn as conn:
+            conn.execute("DELETE FROM folder_tags WHERE path = ?", (str(folder),))
+            if rule:
+                conn.execute(
+                    "INSERT INTO folder_tags (path, tags, subfolders) "
+                    "VALUES (?, ?, ?)",
+                    (str(folder), json.dumps(list(rule.tags), ensure_ascii=False),
+                     int(rule.subfolders)),
+                )
+
+    def move_folder_tags(self, old: Path, new: Path) -> None:
+        """A folder was chosen again and has another path now."""
+        rules = self.folder_tags()
+        if str(old) == str(new) or str(old) not in rules:
+            return
+        if str(new) not in rules:
+            self.set_folder_tags(new, rules[str(old)])
+        self.set_folder_tags(old, FolderTags())
 
     def _tag_ids(self, names: Iterable[str]) -> list[int]:
         """The ids of these tags, creating the ones that are new. Matches in

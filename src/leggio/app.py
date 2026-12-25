@@ -230,7 +230,7 @@ class LeggioWindow(Adw.ApplicationWindow):
         if score is None:
             # Not in a scanned folder: index it anyway so it behaves like
             # any other score, reading position included.
-            score_id = index_file(self.db, path)
+            score_id = index_file(self.db, path, self.config.directories)
             if score_id is None:
                 self.toast(f"Could not open {path.name}")
                 return
@@ -345,7 +345,9 @@ class LeggioApp(Adw.Application):
         if not self.window:
             return
         dialog = PreferencesDialog(
-            self.config, on_changed=self.window.library.start_scan
+            self.config, self.db,
+            on_changed=self.window.library.start_scan,
+            on_tags_changed=self.window.library.reload,
         )
         dialog.present(self.window)
 

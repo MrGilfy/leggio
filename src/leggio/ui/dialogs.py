@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from .. import APP_ID, __version__
 from ..config import (
@@ -23,11 +23,12 @@ from ..config import (
     timeout_label,
 )
 from ..db import Database
+from ..folder_tags import FolderTags, missing_tags, replace_folder, suggested_tags
 from ..models import Score
 from ..pdf import clean_title
-from ..sandbox import display_path
+from ..sandbox import display_path, folder_name
 from ..scanner import is_reachable
-from ..tags import BulkTags, names_by_use
+from ..tags import BulkTags, merge_tags, names_by_use
 from .tags import BulkTagEditor, TagEditor
 
 log = logging.getLogger(__name__)
@@ -311,20 +312,94 @@ class SetlistDialog(Adw.Dialog):
         self.close()
 
 
+class FolderTagsDialog(Adw.Dialog):
+    """The tags a library folder gives to the new scores found in it."""
+
+    __gtype_name__ = "LeggioFolderTagsDialog"
+
+    def __init__(self, db: Database, folder: Path, rule: FolderTags,
+                 on_save: Callable[[FolderTags], None], *, adding: bool = False):
+        super().__init__()
+        self.on_save = on_save
+
+        self.set_title("Add Folder" if adding else "Folder Tags")
+        self.set_content_width(460)
+
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda _b: self.close())
+        save = Gtk.Button(label="Add" if adding else "Save")
+        save.add_css_class("suggested-action")
+        save.connect("clicked", self._on_save)
+
+        header = Adw.HeaderBar()
+        header.pack_start(cancel)
+        header.pack_end(save)
+        header.set_show_end_title_buttons(False)
+        header.set_show_start_title_buttons(False)
+
+        self.tag_editor = TagEditor(rule.tags, names_by_use(db.all_tags()))
+        name = folder_name(folder) or display_path(folder)
+        group = Adw.PreferencesGroup(
+            title=GLib.markup_escape_text(name),
+            description="New scores found in this folder get these tags.",
+        )
+        self.tag_editor.add_to(group)
+
+        self.subfolders_row = Adw.SwitchRow(
+            title="Use subfolder names as tags",
+            subtitle="A score in the subfolder “Bach” gets the tag “Bach”",
+            active=rule.subfolders,
+        )
+        subfolders = Adw.PreferencesGroup()
+        subfolders.add(self.subfolders_row)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        box.set_margin_top(12)
+        box.set_margin_bottom(18)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        box.append(group)
+        box.append(subfolders)
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_propagate_natural_height(True)
+        # Room for a few more rows of chips: the dialog does not grow with them.
+        scroller.set_min_content_height(320)
+        scroller.set_child(box)
+
+        view = Adw.ToolbarView()
+        view.add_top_bar(header)
+        view.set_content(scroller)
+        self.set_child(view)
+
+    def _on_save(self, _button) -> None:
+        rule = FolderTags(
+            tuple(self.tag_editor.get_tags()), self.subfolders_row.get_active()
+        )
+        self.close()
+        self.on_save(rule)
+
+
 class PreferencesDialog(Adw.PreferencesDialog):
     """Library folders and viewer settings."""
 
     __gtype_name__ = "LeggioPreferencesDialog"
 
-    def __init__(self, config: Config, on_changed: Callable[[], None]):
+    def __init__(self, config: Config, db: Database,
+                 on_changed: Callable[[], None],
+                 on_tags_changed: Callable[[], None]):
         super().__init__()
         self.config = config
+        self.db = db
         self.on_changed = on_changed
+        self.on_tags_changed = on_tags_changed
 
         page = Adw.PreferencesPage(title="Library", icon_name="folder-symbolic")
         self.folder_group = Adw.PreferencesGroup(
             title="Folders",
-            description="Scanned recursively for PDF files.",
+            description="Scanned recursively for PDF files. New scores get "
+                        "the tags of their folder.",
         )
 
         add = Gtk.Button.new_from_icon_name("list-add-symbolic")
@@ -398,12 +473,25 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self._rows.append(row)
             return
 
+        rules = self.db.folder_tags()
         for directory in directories:
             shown = display_path(directory)
-            row = Adw.ActionRow(title=directory.name or shown)
-            row.set_subtitle(shown)
+            # Not markup: a folder may be called "Rock & Pop".
+            row = Adw.ActionRow(use_markup=False)
+            row.set_title(folder_name(directory) or shown)
+            rule = rules.get(str(directory), FolderTags())
+            given = [*rule.tags, *(["subfolder names"] if rule.subfolders else [])]
+            tags_line = f"\nTags: {', '.join(given)}" if given else ""
+            row.set_subtitle(shown + tags_line)
+            edit = Gtk.Button.new_from_icon_name("document-edit-symbolic")
+            edit.set_valign(Gtk.Align.CENTER)
+            edit.add_css_class("flat")
+            edit.set_tooltip_text("Tags for new scores in this folder")
+            edit.connect("clicked", self._on_edit_tags, directory)
+            row.add_suffix(edit)
+            row.set_activatable_widget(edit)
             if not is_reachable(directory):
-                row.set_subtitle(f"{shown}  —  can't be opened")
+                row.set_subtitle(f"{shown}  —  can't be opened{tags_line}")
                 row.add_css_class("error")
                 again = Gtk.Button.new_from_icon_name("document-open-symbolic")
                 again.set_valign(Gtk.Align.CENTER)
@@ -424,18 +512,69 @@ class PreferencesDialog(Adw.PreferencesDialog):
         choose_folder(self.get_root(), self._on_folder_chosen)
 
     def _on_folder_chosen(self, path: Path) -> None:
-        directories = self.config.directories
-        if path not in directories:
-            directories.append(path)
-            self.config.directories = directories
+        if path in self.config.directories:
+            return
+
+        def add(rule: FolderTags) -> None:
+            # The tags first: the scan gives them to what it finds.
+            self.db.set_folder_tags(path, rule)
+            self.config.directories = [*self.config.directories, path]
             self.config.save()
             self._populate()
+            self._offer_existing(path, rule, FolderTags())
             self.on_changed()
+
+        FolderTagsDialog(
+            self.db, path, FolderTags(tuple(suggested_tags(path))), add, adding=True
+        ).present(self)
+
+    def _on_edit_tags(self, _button, directory: Path) -> None:
+        old = self.db.folder_tags().get(str(directory), FolderTags())
+
+        def save(rule: FolderTags) -> None:
+            if rule == old:
+                return
+            self.db.set_folder_tags(directory, rule)
+            self._populate()
+            self._offer_existing(directory, rule, old)
+
+        FolderTagsDialog(self.db, directory, old, save).present(self)
+
+    def _offer_existing(self, directory: Path, new: FolderTags,
+                        old: FolderTags) -> None:
+        """Ask whether scores already in a folder should get its new tags."""
+        # A score whose file is gone is not shown anywhere; don't count it.
+        scores = [s for s in self.db.all_scores()
+                  if not s.missing or Path(s.path).exists()]
+        plan = missing_tags(scores, str(directory), new, old)
+        if not plan:
+            return
+        count = "1 score" if len(plan) == 1 else f"{len(plan)} scores"
+        names = merge_tags([], [tag for tags in plan.values() for tag in tags])
+        listed = ", ".join(names[:5]) + (
+            f" and {len(names) - 5} more" if len(names) > 5 else ""
+        )
+        dialog = Adw.AlertDialog(
+            heading="Add Tags to Existing Scores?",
+            body=f"{count} already in “{folder_name(directory) or 'this folder'}” "
+                 f"can get the new tags too: {listed}. "
+                 "The tags they have now are kept.",
+        )
+        dialog.add_response("cancel", "Don't Add")
+        dialog.add_response("add", f"Add to {count.title()}")
+        dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_close_response("cancel")
+
+        def answered(_dialog, response: str) -> None:
+            if response == "add" and self.db.add_tags(plan):
+                self.on_tags_changed()
+
+        dialog.connect("response", answered)
+        dialog.present(self)
 
     def _on_choose_again(self, _button, directory: Path) -> None:
         def chosen(path: Path) -> None:
-            self.config.replace_directory(directory, path)
-            self.config.save()
+            replace_folder(self.config, self.db, directory, path)
             self._populate()
             self.on_changed()
 
@@ -446,6 +585,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
         directories = [d for d in self.config.directories if d != directory]
         self.config.directories = directories
         self.config.save()
+        self.db.set_folder_tags(directory, FolderTags())
         self._populate()
         self.on_changed()
 
