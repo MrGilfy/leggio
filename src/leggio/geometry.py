@@ -96,3 +96,12 @@ def content_size(page_size: tuple[float, float], crop: Optional[CropRect],
     if rotation % 180 == 90:
         page_w, page_h = page_h, page_w
     return (max(page_w, 1.0), max(page_h, 1.0))
+
+
+def fit_size(content: tuple[float, float], width: int,
+             height: int) -> tuple[int, int]:
+    """The largest whole-pixel size with the proportions of `content` that
+    fits into `width` x `height`."""
+    content_w, content_h = content
+    scale = min(width / content_w, height / content_h)
+    return (max(round(content_w * scale), 1), max(round(content_h * scale), 1))

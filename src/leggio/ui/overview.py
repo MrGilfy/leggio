@@ -29,6 +29,7 @@ from ..models import Bookmark, Score
 from ..render import PRIORITY_THUMBNAIL, make_key
 
 THUMB_WIDTH = 168          # logical px: readable at arm's length
+THUMB_HEIGHT = 280         # only pages much taller than A4 get this far
 DEFAULT_PAGE = (595.0, 842.0)
 
 
@@ -60,7 +61,10 @@ class PageCard(Gtk.FlowBoxChild):
             self.add_css_class("current")
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        overlay = Gtk.Overlay()
+        box.set_size_request(THUMB_WIDTH, -1)
+        # The grid makes cards wider to fill a line. The page keeps its size
+        # in the middle of the card; stretched, it would lose its bottom.
+        overlay = Gtk.Overlay(halign=Gtk.Align.CENTER)
         self.thumb = Gtk.DrawingArea()
         self.thumb.set_content_width(width)
         self.thumb.set_content_height(height)
@@ -245,11 +249,11 @@ class PageOverview(Gtk.Box):
 
         for page in range(count):
             size = sizes[page] if page < len(sizes) else DEFAULT_PAGE
-            content_w, content_h = geometry.content_size(
+            content = geometry.content_size(
                 size, score.crop, score.rotation % 360
             )
-            height = max(int(round(THUMB_WIDTH * content_h / content_w)), 1)
-            card = PageCard(self, page, THUMB_WIDTH, height,
+            width, height = geometry.fit_size(content, THUMB_WIDTH, THUMB_HEIGHT)
+            card = PageCard(self, page, width, height,
                             names.get(page, []), page in current)
             self.grid.append(card)
             self._cards.append(card)

@@ -9,6 +9,7 @@ import pytest
 
 from leggio.geometry import (
     content_size,
+    fit_size,
     page_to_screen,
     page_unit,
     rotate_point,
@@ -120,3 +121,24 @@ def test_content_size_crops_then_rotates():
     assert content_size((600.0, 800.0), crop, 0) == (300.0, 200.0)
     assert content_size((600.0, 800.0), crop, 90) == (200.0, 300.0)
     assert content_size((600.0, 800.0), crop, 270) == (200.0, 300.0)
+
+
+def test_fit_size_uses_the_side_that_runs_out_first():
+    assert fit_size((595, 842), 168, 280) == (168, 238)     # A4
+    assert fit_size((842, 595), 168, 280) == (168, 119)     # on its side
+    assert fit_size((100, 400), 168, 280) == (70, 280)      # very tall
+
+
+@pytest.mark.parametrize("page", [(595, 842), (612, 792), (842, 595), (2384, 3370)])
+@pytest.mark.parametrize("rotation, crop", itertools.product(ROTATIONS, CROPS))
+def test_fit_size_keeps_the_whole_page(page, rotation, crop):
+    content_w, content_h = content_size(page, crop, rotation)
+    width, height = fit_size((content_w, content_h), 168, 280)
+    assert width <= 168 and height <= 280
+    assert width == 168 or height == 280
+    # Drawn to this width, the page is as tall as the thumbnail.
+    assert width * content_h / content_w == pytest.approx(height, abs=1.5)
+
+
+def test_fit_size_never_vanishes():
+    assert fit_size((10000, 1), 168, 280) == (168, 1)
