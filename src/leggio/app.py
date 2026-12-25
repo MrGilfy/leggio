@@ -120,6 +120,55 @@ class LeggioWindow(Adw.ApplicationWindow):
 
         self.connect("close-request", self._on_close)
 
+        self._maximized_before = False
+        self._nudge_frames = 0
+        self.connect("notify::fullscreened", self._on_fullscreened)
+
+    # ----------------------------------------------------------- fullscreen
+
+    def enter_fullscreen(self) -> None:
+        if not self.is_fullscreen():
+            self._maximized_before = self.is_maximized()
+        self.fullscreen()
+
+    def leave_fullscreen(self) -> None:
+        """Back to the window as it was, maximized or not."""
+        self.unfullscreen()
+
+    def _on_fullscreened(self, *_args) -> None:
+        if self.is_fullscreen():
+            return
+        if self._maximized_before and not self.is_maximized():
+            self.maximize()
+        self._maximized_before = False
+        self._resend_minimum_size()
+
+    def _resend_minimum_size(self) -> None:
+        """Get the maximize button back on KDE Plasma (issue #22).
+
+        KWin works out whether a window can be maximized only when its
+        minimum size changes, and says no while it is fullscreen. The viewer
+        and the library have different minimum sizes, so opening a score
+        turns the button off, and leaving fullscreen does not turn it on
+        again. Asking for one more pixel, for a moment, makes KWin look again.
+        """
+        if self._nudge_frames:
+            return
+        # libadwaita asks for a minimum of its own, so put back what was there.
+        request = self.get_size_request()
+        minimum = self.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        self.set_size_request(minimum + 1, request.height)
+        # Long enough for the larger size to be laid out and sent.
+        self._nudge_frames = 3
+        self.add_tick_callback(self._on_nudge_frame, request)
+
+    def _on_nudge_frame(self, _window, _clock, request) -> bool:
+        self._nudge_frames -= 1
+        if self._nudge_frames:
+            return True
+        self.set_size_request(request.width, request.height)
+        return False
+
     @property
     def viewer_open(self) -> bool:
         return isinstance(self.navigation.get_visible_page(), ViewerPage)

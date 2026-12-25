@@ -212,7 +212,7 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         window = self.get_root()
         if window is None:
             return
-        window.fullscreen()
+        window.enter_fullscreen()
         self.ctx.inhibitor.inhibit(window, "Viewing sheet music")
 
         # Capture phase on the window: a page-turner pedal is a keyboard, and
@@ -234,7 +234,7 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         self._key_controller = None
         self.ctx.inhibitor.uninhibit()
         if window is not None:
-            window.unfullscreen()
+            window.leave_fullscreen()
         if self._resize_source:
             GLib.source_remove(self._resize_source)
         self._resize_source = 0
@@ -250,9 +250,9 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         if window is None:
             return
         if window.is_fullscreen():
-            window.unfullscreen()
+            window.leave_fullscreen()
         else:
-            window.fullscreen()
+            window.enter_fullscreen()
 
     def close_viewer(self) -> None:
         self.ctx.navigation.pop()
