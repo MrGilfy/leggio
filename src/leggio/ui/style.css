@@ -49,6 +49,26 @@
   opacity: 0.45;
 }
 
+.card-check {
+  min-width: 28px;
+  min-height: 28px;
+  margin: 8px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  background-color: alpha(#000000, 0.35);
+  box-shadow: 0 1px 4px alpha(#000000, 0.5);
+  color: transparent;
+}
+
+.score-card.selected {
+  background-color: alpha(@accent_bg_color, 0.25);
+}
+
+.score-card.selected .card-check {
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+}
+
 /* ---- viewer ---- */
 
 .viewer-overlay {
@@ -228,4 +248,44 @@
 .tag-active {
   background-color: @accent_bg_color;
   color: @accent_fg_color;
+}
+
+/* A chip in the bulk editor holds buttons, so that a tag only some of the
+   scores have can be added to all and removed from all. */
+.tag-bulk {
+  padding: 0;
+}
+
+.tag-bulk button {
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0 12px;
+  border-radius: 14px;
+  color: inherit;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+.tag-bulk button:hover {
+  background-color: alpha(currentColor, 0.1);
+}
+
+.tag-bulk button + button {
+  padding: 0;
+}
+
+.tag-partial {
+  outline: 2px dashed @accent_bg_color;
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.tag-removed {
+  opacity: 0.6;
+  box-shadow: none;
+}
+
+.tag-removed label {
+  text-decoration: line-through;
 }

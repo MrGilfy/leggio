@@ -11,11 +11,11 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GObject, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GObject, Gtk, Pango  # noqa: E402
 
 from ..models import CropRect, Score
 from ..sandbox import display_path
-from .dialogs import MetadataDialog, SetlistDialog, choose_folder
+from .dialogs import BulkTagsDialog, MetadataDialog, SetlistDialog, choose_folder
 from .score_card import ScoreCard
 from .setlist_page import SetlistPage
 from .store import SORT_KEYS, SORT_LABELS, LibraryStore, ScoreObject
@@ -45,6 +45,15 @@ class LibraryPage(Adw.NavigationPage):
         self.split.set_content(self._build_content())
         self.split.set_max_sidebar_width(260)
         self.set_child(self.split)
+
+        # On the page, not window-wide: the navigation view above it would
+        # take Esc first.
+        shortcuts = Gtk.ShortcutController.new()
+        shortcuts.add_shortcut(Gtk.Shortcut.new(
+            Gtk.ShortcutTrigger.parse_string("Escape"),
+            Gtk.CallbackAction.new(self._on_escape),
+        ))
+        self.add_controller(shortcuts)
 
         self.reload()
 
@@ -161,6 +170,8 @@ class LibraryPage(Adw.NavigationPage):
         self.search.set_max_width_chars(34)
         self.search.set_hexpand(True)
         self.search.connect("search-changed", self._on_search_changed)
+        # The entry keeps Esc to itself.
+        self.search.connect("stop-search", self._on_escape)
 
         self.sort_dropdown = Gtk.DropDown.new_from_strings(list(SORT_LABELS))
         self.sort_dropdown.set_tooltip_text("Sort by")
@@ -170,6 +181,11 @@ class LibraryPage(Adw.NavigationPage):
         self.sort_reverse.set_icon_name("view-sort-descending-symbolic")
         self.sort_reverse.set_tooltip_text("Reverse order")
         self.sort_reverse.connect("toggled", self._on_sort_changed)
+
+        self.select_button = Gtk.ToggleButton()
+        self.select_button.set_icon_name("object-select-symbolic")
+        self.select_button.set_tooltip_text("Select scores")
+        self.select_button.connect("toggled", self._on_select_toggled)
 
         menu = Gio.Menu()
         menu.append("Rescan Library", "app.rescan")
@@ -183,6 +199,7 @@ class LibraryPage(Adw.NavigationPage):
         header.pack_start(self.sidebar_toggle)
         header.set_title_widget(self.search)
         header.pack_end(menu_button)
+        header.pack_end(self.select_button)
         header.pack_end(self.sort_reverse)
         header.pack_end(self.sort_dropdown)
 
@@ -220,6 +237,10 @@ class LibraryPage(Adw.NavigationPage):
         # Single click activates: a touchscreen has no double-tap idiom.
         self.grid.set_single_click_activate(True)
         self.grid.connect("activate", self._on_activate)
+        keys = Gtk.EventControllerKey.new()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self._on_grid_key)
+        self.grid.add_controller(keys)
         self.grid.set_margin_start(12)
         self.grid.set_margin_end(12)
         self.grid.set_margin_top(12)
@@ -258,17 +279,53 @@ class LibraryPage(Adw.NavigationPage):
         view.add_top_bar(self.folder_banner)
         view.add_top_bar(self.progress_revealer)
         view.set_content(self.stack)
+        view.add_bottom_bar(self._build_selection_bar())
+        view.set_reveal_bottom_bars(False)
+        self.content_view = view
         return view
+
+    def _build_selection_bar(self) -> Gtk.Widget:
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda _b: self.set_selecting(False))
+
+        self.selection_label = Gtk.Label()
+        self.selection_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.selection_label.set_hexpand(True)
+
+        self.select_all_button = Gtk.Button(label="Select All")
+        self.select_all_button.set_tooltip_text(
+            "Select every score shown here (Ctrl+A)"
+        )
+        self.select_all_button.connect("clicked", lambda _b: self._select_all())
+
+        self.edit_tags_button = Gtk.Button(label="Edit Tags")
+        self.edit_tags_button.add_css_class("suggested-action")
+        self.edit_tags_button.connect("clicked", self._on_edit_tags)
+
+        # What a right-click offers, for touch: a long press selects.
+        self.selection_menu = Gtk.MenuButton()
+        self.selection_menu.set_icon_name("view-more-symbolic")
+        self.selection_menu.set_direction(Gtk.ArrowType.UP)
+        self.selection_menu.set_create_popup_func(self._on_selection_menu)
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        bar.add_css_class("toolbar")
+        for widget in (cancel, self.selection_label, self.select_all_button,
+                       self.edit_tags_button, self.selection_menu):
+            bar.append(widget)
+        return bar
 
     # --------------------------------------------------------- grid factory
 
     def _on_setup(self, _factory, list_item: Gtk.ListItem) -> None:
-        list_item.set_child(ScoreCard(on_context=self._on_card_context))
+        list_item.set_child(ScoreCard(
+            on_context=self._on_card_context, on_select=self._on_card_select
+        ))
 
     def _on_bind(self, _factory, list_item: Gtk.ListItem) -> None:
         card = list_item.get_child()
         obj = list_item.get_item()
-        card.bind(obj)
+        card.bind(obj, list_item)
         # Thumbnails are requested as cards bind, so scrolling drives the work.
         if obj.thumb is None and not obj.score.missing:
             self.ctx.thumbs.request(obj.score, self._on_thumb_ready)
@@ -285,6 +342,105 @@ class LibraryPage(Adw.NavigationPage):
         if crop is not None:
             obj.score.crop = crop
         obj.set_thumb(path)
+
+    # ------------------------------------------------------------ selection
+
+    def set_selecting(self, selecting: bool) -> None:
+        """Turn selection mode, where a click selects, on or off."""
+        if selecting == self.store.selecting:
+            return
+        self.store.set_selecting(selecting)
+        self.select_button.set_active(selecting)
+        self.content_view.set_reveal_bottom_bars(selecting)
+        if selecting:
+            self.dismiss_scan_toast()       # it would cover the bar
+        self._sync_selection_bar()
+        # The bar takes the focus with it when it goes.
+        self.grid.grab_focus()
+
+    def _on_select_toggled(self, button: Gtk.ToggleButton) -> None:
+        self.set_selecting(button.get_active())
+
+    def _on_card_select(self, obj: ScoreObject) -> None:
+        """Ctrl+click, or a long press: starts selecting if need be."""
+        self.set_selecting(True)
+        self.store.toggle_selected(obj.id)
+        self._sync_selection_bar()
+
+    def _select_all(self) -> None:
+        self.store.select_visible()
+        # The button is about to turn insensitive and would drop the focus,
+        # and Esc with it.
+        self.grid.grab_focus()
+        self._sync_selection_bar()
+
+    def _on_escape(self, *_args) -> bool:
+        window = self.get_root()
+        if (not self.store.selecting or window is None
+                or window.get_visible_dialog() is not None
+                or self.ctx.navigation.get_visible_page() is not self):
+            return False
+        self.set_selecting(False)
+        return True
+
+    def _on_grid_key(self, _controller, keyval, _keycode, state) -> bool:
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        if ctrl and keyval in (Gdk.KEY_a, Gdk.KEY_A) and self.store.selecting:
+            self._select_all()
+            return True
+        # Space selects while selecting, and Ctrl+Space starts it, like a
+        # click and Ctrl+click.
+        if keyval == Gdk.KEY_space and (ctrl or self.store.selecting):
+            item = self.grid.get_focus_child()
+            card = item.get_first_child() if item is not None else None
+            if isinstance(card, ScoreCard) and card.object is not None:
+                self._on_card_select(card.object)
+                return True
+        return False
+
+    def _sync_selection_bar(self) -> None:
+        if not self.store.selecting:
+            return
+        count = len(self.store.selected)
+        hidden = self.store.n_selected_hidden
+        text = f"{count} selected"
+        if hidden:
+            # Still selected after another search, and still edited.
+            text += f" ({hidden} not shown)"
+        self.selection_label.set_label(text)
+        self.selection_label.set_tooltip_text(text)
+        self.select_all_button.set_sensitive(not self.store.all_visible_selected)
+        self.edit_tags_button.set_sensitive(count > 0)
+        self.selection_menu.set_sensitive(count == 1)
+        self.selection_menu.set_tooltip_text(
+            "More" if count == 1 else "More, for one score at a time"
+        )
+
+    def _on_selection_menu(self, button: Gtk.MenuButton) -> None:
+        scores = self.store.selected_scores()
+        if len(scores) == 1:
+            self._context_score = scores[0]
+            button.set_menu_model(self._score_menu(scores[0]))
+
+    def _on_edit_tags(self, _button) -> None:
+        scores = self.store.selected_scores()
+        ids = [score.id for score in scores]
+
+        def save(add: list[str], remove: list[str]) -> None:
+            changed = self.ctx.db.edit_tags(ids, add, remove)
+            wanted = set(ids)
+            self.store.update(
+                *(s for s in self.ctx.db.all_scores() if s.id in wanted)
+            )
+            self.set_selecting(False)
+            self._populate_tags()
+            self._update_stack()
+            self.ctx.toast(
+                "Tags changed on 1 score" if changed == 1
+                else f"Tags changed on {changed} scores"
+            )
+
+        BulkTagsDialog(self.ctx.db, scores, save).present(self)
 
     # ------------------------------------------------------------ filtering
 
@@ -413,6 +569,7 @@ class LibraryPage(Adw.NavigationPage):
         self.ctx.navigation.push(page)
 
     def _update_stack(self) -> None:
+        self._sync_selection_bar()      # what is shown may have changed
         if self.store.n_total == 0:
             self.stack.set_visible_child_name("empty")
         elif self.store.n_visible == 0:
@@ -432,7 +589,8 @@ class LibraryPage(Adw.NavigationPage):
         self._on_sort_changed()
         self._populate_tags()
         self._populate_setlists()
-        if self.views_list.get_selected_row() is None:
+        if (self.views_list.get_selected_row() is None
+                and self.tags_list.get_selected_row() is None):
             first = self.views_list.get_row_at_index(0)
             if first is not None:
                 self.views_list.select_row(first)
@@ -445,12 +603,19 @@ class LibraryPage(Adw.NavigationPage):
         self.tags_heading.set_visible(bool(tags))
         self.tags_list.set_visible(bool(tags))
         for name, count in tags:
-            row = Adw.ActionRow(title=name)
+            # As plain text: a tag may be called "Rock & Pop".
+            row = Adw.ActionRow(use_markup=False)
+            row.set_title(name)
             row.add_prefix(Gtk.Image.new_from_icon_name("user-bookmarks-symbolic"))
             badge = Gtk.Label(label=str(count))
             badge.add_css_class("dim-label")
             row.add_suffix(badge)
             self.tags_list.append(row)
+            if name.casefold() == (self.store.tag or "").casefold():
+                self.tags_list.select_row(row)
+        if self.store.tag is not None and self.tags_list.get_selected_row() is None:
+            # The tag the library was filtered by is gone.
+            self.views_list.select_row(self.views_list.get_row_at_index(0))
 
     def _populate_setlists(self) -> None:
         while (row := self.setlists_list.get_row_at_index(0)) is not None:
@@ -477,6 +642,17 @@ class LibraryPage(Adw.NavigationPage):
     ) -> None:
         self._context_score = obj.score
 
+        if self._context_popover is not None:
+            self._context_popover.unparent()
+        popover = Gtk.PopoverMenu.new_from_model(self._score_menu(obj.score))
+        popover.set_parent(card)
+        popover.set_has_arrow(True)
+        popover.set_pointing_to(Gdk.Rectangle(x=int(x), y=int(y), width=1, height=1))
+        self._context_popover = popover
+        popover.popup()
+
+    @staticmethod
+    def _score_menu(score: Score) -> Gio.Menu:
         menu = Gio.Menu()
         section = Gio.Menu()
         section.append("Open", "score.open")
@@ -489,19 +665,11 @@ class LibraryPage(Adw.NavigationPage):
         section.append("Export PDF…", "score.export")
         menu.append_section(None, section)
 
-        if obj.score.missing:
+        if score.missing:
             section = Gio.Menu()
             section.append("Remove from Library", "score.forget")
             menu.append_section(None, section)
-
-        if self._context_popover is not None:
-            self._context_popover.unparent()
-        popover = Gtk.PopoverMenu.new_from_model(menu)
-        popover.set_parent(card)
-        popover.set_has_arrow(True)
-        popover.set_pointing_to(Gdk.Rectangle(x=int(x), y=int(y), width=1, height=1))
-        self._context_popover = popover
-        popover.popup()
+        return menu
 
     def _act_open(self, *_args) -> None:
         if self._context_score:
@@ -602,7 +770,11 @@ class LibraryPage(Adw.NavigationPage):
 
     def _on_activate(self, _grid, position: int) -> None:
         obj = self.store.sorted.get_item(position)
-        if obj is not None:
+        if obj is None:
+            return
+        if self.store.selecting:
+            self._on_card_select(obj)
+        else:
             self.ctx.open_score(obj.score)
 
     # ----------------------------------------------------------------- scan

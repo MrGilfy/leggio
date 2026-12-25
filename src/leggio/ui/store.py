@@ -20,12 +20,18 @@ class ScoreObject(GObject.Object):
     """GObject wrapper for a Score; `changed` lets a recycled card refresh."""
 
     __gtype_name__ = "LeggioScoreObject"
-    __gsignals__ = {"changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
+    __gsignals__ = {
+        "changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        # Apart from `changed`, which loads the thumbnail again.
+        "selection-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+    }
 
     def __init__(self, score: Score):
         super().__init__()
         self.score = score
         self.thumb: Optional[str] = None
+        self.selecting = False      # selection mode is on
+        self.selected = False
 
     @property
     def id(self) -> int:
@@ -38,6 +44,11 @@ class ScoreObject(GObject.Object):
     def set_thumb(self, path: str) -> None:
         self.thumb = path
         self.emit("changed")
+
+    def set_selection(self, selecting: bool, selected: bool) -> None:
+        if (selecting, selected) != (self.selecting, self.selected):
+            self.selecting, self.selected = selecting, selected
+            self.emit("selection-changed")
 
     def search_text(self) -> str:
         parts = [self.score.title, self.score.composer or ""]
@@ -64,6 +75,11 @@ class LibraryStore:
 
         self._by_id: dict[int, ScoreObject] = {}
 
+        # Selection mode. Kept here by id, not in the GridView's model: that
+        # one selects on hover while single-click activation is on.
+        self.selecting = False
+        self.selected: set[int] = set()
+
     # ------------------------------------------------------------- contents
 
     def load(self, scores: list[Score]) -> None:
@@ -74,6 +90,9 @@ class LibraryStore:
             obj = ScoreObject(score)
             self._by_id[score.id] = obj
             objects.append(obj)
+        # A reload, after a scan for example, keeps the selection.
+        self.selected &= self._by_id.keys()
+        self._sync_selection()
         if objects:
             self.base.splice(0, 0, objects)
         self._refilter()
@@ -81,12 +100,13 @@ class LibraryStore:
     def get(self, score_id: int) -> Optional[ScoreObject]:
         return self._by_id.get(score_id)
 
-    def update(self, score: Score) -> None:
-        obj = self._by_id.get(score.id)
-        if obj is not None:
-            obj.replace(score)
-            self._refilter()
-            self._resort()
+    def update(self, *scores: Score) -> None:
+        for score in scores:
+            obj = self._by_id.get(score.id)
+            if obj is not None:
+                obj.replace(score)
+        self._refilter()
+        self._resort()
 
     @property
     def n_total(self) -> int:
@@ -96,7 +116,48 @@ class LibraryStore:
     def n_visible(self) -> int:
         return self.sorted.get_n_items()
 
+    # ------------------------------------------------------------ selection
+
+    def _sync_selection(self) -> None:
+        for score_id, obj in self._by_id.items():
+            obj.set_selection(self.selecting, score_id in self.selected)
+
+    def set_selecting(self, selecting: bool) -> None:
+        """Start or end selection mode; it always starts with nothing."""
+        self.selecting = selecting
+        self.selected.clear()
+        self._sync_selection()
+
+    def toggle_selected(self, score_id: int) -> None:
+        self.selected ^= {score_id}
+        self._sync_selection()
+
+    def select_visible(self) -> None:
+        """Add every score the search and filter show to the selection."""
+        self.selected |= self._visible_ids()
+        self._sync_selection()
+
+    def _visible_ids(self) -> set[int]:
+        return {obj.id for obj in self.sorted}
+
+    @property
+    def n_selected_hidden(self) -> int:
+        """Selected scores that the search or filter does not show."""
+        return len(self.selected - self._visible_ids())
+
+    @property
+    def all_visible_selected(self) -> bool:
+        return self._visible_ids() <= self.selected
+
+    def selected_scores(self) -> list[Score]:
+        return [obj.score for i, obj in self._by_id.items() if i in self.selected]
+
     # -------------------------------------------------------------- filters
+
+    @property
+    def tag(self) -> Optional[str]:
+        """The tag the library is filtered by, if any."""
+        return self._tag if self._mode == "tag" else None
 
     def set_query(self, text: str) -> None:
         query = text.strip().casefold()

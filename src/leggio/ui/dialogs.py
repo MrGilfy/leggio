@@ -27,7 +27,8 @@ from ..models import Score
 from ..pdf import clean_title
 from ..sandbox import display_path
 from ..scanner import is_reachable
-from .tags import TagEditor
+from ..tags import BulkTags, names_by_use
+from .tags import BulkTagEditor, TagEditor
 
 log = logging.getLogger(__name__)
 
@@ -113,13 +114,9 @@ class MetadataDialog(Adw.Dialog):
         self.composer_row.set_text(score.composer or "")
         group.add(self.composer_row)
 
-        all_tags_sorted = [
-            name
-            for name, _count in sorted(
-                self.db.all_tags(), key=lambda item: item[1], reverse=True
-            )
-        ]
-        self.tag_editor = TagEditor(list(score.tags), all_tags_sorted)
+        self.tag_editor = TagEditor(
+            list(score.tags), names_by_use(self.db.all_tags())
+        )
         self.tag_editor.add_to(group)
 
         info = Adw.ActionRow(title="File")
@@ -161,6 +158,69 @@ class MetadataDialog(Adw.Dialog):
         self.db.set_tags(self.score.id, [t for t in tags if t])
 
         self.on_saved(self.score.id)
+        self.close()
+
+
+class BulkTagsDialog(Adw.Dialog):
+    """Edit the tags of several scores at once.
+
+    Hands over what to add and what to remove, so the tags nobody touched
+    are not written at all.
+    """
+
+    __gtype_name__ = "LeggioBulkTagsDialog"
+
+    def __init__(self, db: Database, scores: list[Score],
+                 on_save: Callable[[list[str], list[str]], None]):
+        super().__init__()
+        self.on_save = on_save
+
+        self.set_title("Edit Tags")
+        self.set_content_width(460)
+
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda _b: self.close())
+        save = Gtk.Button(label="Save")
+        save.add_css_class("suggested-action")
+        save.connect("clicked", self._on_save)
+
+        header = Adw.HeaderBar()
+        header.pack_start(cancel)
+        header.pack_end(save)
+        header.set_show_end_title_buttons(False)
+        header.set_show_start_title_buttons(False)
+
+        self.tag_editor = BulkTagEditor(
+            BulkTags(score.tags for score in scores), names_by_use(db.all_tags())
+        )
+        count = "1 score" if len(scores) == 1 else f"{len(scores)} scores"
+        group = Adw.PreferencesGroup(
+            title=count,
+            description="Tags you don't change stay as they are on every score.",
+        )
+        self.tag_editor.add_to(group)
+        group.set_margin_top(12)
+        group.set_margin_bottom(18)
+        group.set_margin_start(18)
+        group.set_margin_end(18)
+
+        # Many scores can have many different tags.
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_propagate_natural_height(True)
+        # Room for a few more rows of chips: the dialog does not grow with them.
+        scroller.set_min_content_height(320)
+        scroller.set_child(group)
+
+        view = Adw.ToolbarView()
+        view.add_top_bar(header)
+        view.set_content(scroller)
+        self.set_child(view)
+
+    def _on_save(self, _button) -> None:
+        add, remove = self.tag_editor.changes()
+        if add or remove:
+            self.on_save(add, remove)
         self.close()
 
 

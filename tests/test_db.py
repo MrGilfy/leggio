@@ -198,6 +198,72 @@ def test_set_tags_strips_and_dedupes_case_insensitively(db, tmp_path):
     assert db.get_score(score_id).tags == ("Duet", "Jazz")
 
 
+def tags_of(db, *score_ids):
+    return [db.get_score(i).tags for i in score_ids]
+
+
+def test_edit_tags_leaves_other_tags_alone(db, tmp_path):
+    a, b, c = (scan(db, tmp_path / f"{n}.pdf")[0] for n in "abc")
+    db.set_tags(a, ["Piano", "Bach"])
+    db.set_tags(b, ["Piano", "Duet"])
+    db.set_tags(c, ["Piano"])
+    assert db.edit_tags([a, b], add=["Exam", "duet"], remove=["PIANO"]) == 2
+    assert tags_of(db, a, b, c) == [
+        ("Bach", "Duet", "Exam"), ("Duet", "Exam"), ("Piano",),
+    ]
+
+
+def test_edit_tags_counts_only_scores_that_change(db, tmp_path):
+    a, b = (scan(db, tmp_path / f"{n}.pdf")[0] for n in "ab")
+    db.set_tags(a, ["Piano"])
+    assert db.edit_tags([a, b, b, 999], add=["piano"]) == 1
+    assert db.edit_tags([a, b], add=["Piano"], remove=["Nothing"]) == 0
+    assert db.edit_tags([], add=["Orphan"]) == 0
+    assert db.all_tags() == [("Piano", 2)]
+
+
+def test_edit_tags_matches_any_case_outside_ascii_too(db, tmp_path):
+    a, b = (scan(db, tmp_path / f"{n}.pdf")[0] for n in "ab")
+    db.set_tags(a, ["Übung"])
+    db.edit_tags([a, b], add=["übung"])
+    assert db.all_tags() == [("Übung", 2)]
+    db.edit_tags([a, b], remove=["ÜBUNG"])
+    assert db.all_tags() == []
+
+
+def test_edit_tags_keeps_a_tag_both_added_and_removed(db, tmp_path):
+    a, _ = scan(db, tmp_path / "a.pdf")
+    db.set_tags(a, ["Piano"])
+    db.edit_tags([a], add=["Piano"], remove=["piano"])
+    assert tags_of(db, a) == [("Piano",)]
+
+
+def test_edit_tags_is_all_or_nothing(db, tmp_path):
+    ids = [scan(db, tmp_path / f"{n}.pdf")[0] for n in range(3)]
+    db.edit_tags(ids, add=["Piano"])
+    db._conn.execute(
+        "CREATE TEMP TRIGGER fail BEFORE INSERT ON score_tags "
+        f"WHEN NEW.score_id = {ids[-1]} BEGIN SELECT RAISE(ABORT, 'full'); END"
+    )
+    with pytest.raises(sqlite3.Error):
+        db.edit_tags(ids, add=["Exam"], remove=["Piano"])
+    assert tags_of(db, *ids) == [("Piano",)] * 3
+    assert db.all_tags() == [("Piano", 3)]
+
+
+def test_edit_tags_writes_500_scores_in_one_transaction(db, tmp_path):
+    ids = [scan(db, tmp_path / f"{n}.pdf")[0] for n in range(500)]
+    db.edit_tags(ids[::2], add=["Piano"])
+    commits = []
+    db._conn.set_trace_callback(
+        lambda sql: commits.append(sql) if sql.startswith("COMMIT") else None
+    )
+    assert db.edit_tags(ids, add=["Exam", "Duet"], remove=["Piano"]) == 500
+    db._conn.set_trace_callback(None)
+    assert len(commits) == 1
+    assert db.all_tags() == [("Duet", 500), ("Exam", 500)]
+
+
 def test_unused_tags_are_dropped(db, tmp_path):
     a, _ = scan(db, tmp_path / "a.pdf")
     b, _ = scan(db, tmp_path / "b.pdf")

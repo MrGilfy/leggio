@@ -25,12 +25,15 @@ class ScoreCard(Gtk.Box):
 
     __gtype_name__ = "LeggioScoreCard"
 
-    def __init__(self, on_context: Optional[Callable] = None):
+    def __init__(self, on_context: Optional[Callable] = None,
+                 on_select: Optional[Callable] = None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.add_css_class("score-card")
         self._object: Optional[ScoreObject] = None
-        self._changed_handler = 0
+        self._list_item: Optional[Gtk.ListItem] = None
+        self._handlers: list[int] = []
         self._on_context = on_context
+        self._on_select = on_select
 
         overlay = Gtk.Overlay()
 
@@ -65,6 +68,13 @@ class ScoreCard(Gtk.Box):
         self._missing.set_visible(False)
         overlay.add_overlay(self._missing)
 
+        self._check = Gtk.Image.new_from_icon_name("object-select-symbolic")
+        self._check.add_css_class("card-check")
+        self._check.set_halign(Gtk.Align.END)
+        self._check.set_valign(Gtk.Align.START)
+        self._check.set_visible(False)
+        overlay.add_overlay(self._check)
+
         self.append(overlay)
 
         self._title = Gtk.Label(xalign=0.0)
@@ -82,11 +92,17 @@ class ScoreCard(Gtk.Box):
         self._composer.set_max_width_chars(1)
         self.append(self._composer)
 
-        # Right-click on a desktop, long-press on a touchscreen: same menu.
+        # Right-click opens the menu. Ctrl+click and a long press on a
+        # touchscreen select; the selection bar has the menu for touch.
         secondary = Gtk.GestureClick.new()
         secondary.set_button(Gdk.BUTTON_SECONDARY)
         secondary.connect("pressed", self._on_secondary)
         self.add_controller(secondary)
+
+        primary = Gtk.GestureClick.new()
+        primary.set_button(Gdk.BUTTON_PRIMARY)
+        primary.connect("pressed", self._on_primary)
+        self.add_controller(primary)
 
         long_press = Gtk.GestureLongPress.new()
         long_press.set_touch_only(True)
@@ -95,16 +111,43 @@ class ScoreCard(Gtk.Box):
 
     # ------------------------------------------------------------- binding
 
-    def bind(self, obj: ScoreObject) -> None:
+    def bind(self, obj: ScoreObject, list_item: Gtk.ListItem) -> None:
         self._object = obj
-        self._changed_handler = obj.connect("changed", lambda _o: self._refresh())
+        self._list_item = list_item
+        self._handlers = [
+            obj.connect("changed", lambda _o: self._refresh()),
+            obj.connect("selection-changed", lambda _o: self._refresh_selection()),
+        ]
         self._refresh()
+        self._refresh_selection()
 
     def unbind(self) -> None:
-        if self._object is not None and self._changed_handler:
-            self._object.disconnect(self._changed_handler)
-        self._changed_handler = 0
+        if self._object is not None:
+            for handler in self._handlers:
+                self._object.disconnect(handler)
+        self._handlers = []
         self._object = None
+        self._list_item = None
+
+    @property
+    def object(self) -> Optional[ScoreObject]:
+        return self._object
+
+    def _refresh_selection(self) -> None:
+        if self._object is None:
+            return
+        self._check.set_visible(self._object.selecting)
+        if self._object.selected:
+            self.add_css_class("selected")
+        else:
+            self.remove_css_class("selected")
+        # For screen readers. Through the Gtk.ListItem: its widget, this
+        # card's parent, is still being built when the card is bound, and
+        # touching it from Python then destroys it.
+        label = self._object.score.title
+        if self._object.selecting:
+            label += ", selected" if self._object.selected else ", not selected"
+        self._list_item.set_accessible_label(label)
 
     def _refresh(self) -> None:
         if self._object is None:
@@ -154,9 +197,19 @@ class ScoreCard(Gtk.Box):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         self._show_context(x, y)
 
-    def _on_long_press(self, gesture, x, y) -> None:
+    def _on_primary(self, gesture, _n_press, _x, _y) -> None:
+        # Anything but Ctrl+click is left to the grid, which activates.
+        if gesture.get_current_event_state() & Gdk.ModifierType.CONTROL_MASK:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self._select()
+
+    def _on_long_press(self, gesture, _x, _y) -> None:
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        self._show_context(x, y)
+        self._select()
+
+    def _select(self) -> None:
+        if self._on_select and self._object is not None:
+            self._on_select(self._object)
 
     def _show_context(self, x: float, y: float) -> None:
         if self._on_context and self._object is not None:

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
 from .models import Annotation, Bookmark, CropRect, Score, Setlist
+from .tags import merge_tags
 
 log = logging.getLogger(__name__)
 
@@ -465,28 +466,75 @@ class Database:
             return [(r["name"], r["n"]) for r in rows]
 
     def set_tags(self, score_id: int, names: Sequence[str]) -> None:
-        cleaned = []
-        for name in names:
-            name = name.strip()
-            if name and name.casefold() not in {c.casefold() for c in cleaned}:
-                cleaned.append(name)
-        with self._lock:
-            conn = self._conn
+        with self._lock, self._conn as conn:
             conn.execute("DELETE FROM score_tags WHERE score_id = ?", (score_id,))
-            for name in cleaned:
-                conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (name,))
-                row = conn.execute(
-                    "SELECT id FROM tags WHERE name = ?", (name,)
-                ).fetchone()
-                conn.execute(
-                    "INSERT OR IGNORE INTO score_tags (score_id, tag_id) VALUES (?, ?)",
-                    (score_id, row["id"]),
-                )
-            # Drop tags that no score references any more.
-            conn.execute(
-                "DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM score_tags)"
+            conn.executemany(
+                "INSERT OR IGNORE INTO score_tags (score_id, tag_id) VALUES (?, ?)",
+                [(score_id, tag_id) for tag_id in self._tag_ids(names)],
             )
-            conn.commit()
+            self._drop_unused_tags()
+
+    def edit_tags(
+        self,
+        score_ids: Iterable[int],
+        add: Sequence[str] = (),
+        remove: Sequence[str] = (),
+    ) -> int:
+        """Add tags to, and remove tags from, many scores in one transaction.
+
+        Every other tag stays as it is on each score. Returns how many
+        scores changed.
+        """
+        # Added wins over removed, should a tag be in both.
+        gone = {name.strip().casefold() for name in remove}
+        gone -= {name.strip().casefold() for name in add}
+        with self._lock, self._conn as conn:
+            known = {r["id"] for r in conn.execute("SELECT id FROM scores")}
+            ids = [i for i in dict.fromkeys(score_ids) if i in known]
+            if not ids:
+                return 0
+            has: dict[int, set[int]] = {i: set() for i in ids}
+            for row in conn.execute("SELECT score_id, tag_id FROM score_tags"):
+                if row["score_id"] in has:
+                    has[row["score_id"]].add(row["tag_id"])
+            unwanted = [
+                r["id"] for r in conn.execute("SELECT id, name FROM tags")
+                if r["name"].casefold() in gone
+            ]
+            wanted = self._tag_ids(add)
+            deletes = [(i, t) for i in ids for t in unwanted if t in has[i]]
+            inserts = [(i, t) for i in ids for t in wanted if t not in has[i]]
+            conn.executemany(
+                "DELETE FROM score_tags WHERE score_id = ? AND tag_id = ?", deletes
+            )
+            conn.executemany(
+                "INSERT INTO score_tags (score_id, tag_id) VALUES (?, ?)", inserts
+            )
+            self._drop_unused_tags()
+            return len({i for i, _tag in deletes + inserts})
+
+    def _tag_ids(self, names: Iterable[str]) -> list[int]:
+        """The ids of these tags, creating the ones that are new. Matches in
+        any case, also outside ASCII, where SQLite's NOCASE does not."""
+        conn = self._conn
+        ids = {
+            r["name"].casefold(): r["id"]
+            for r in conn.execute("SELECT id, name FROM tags")
+        }
+        out = []
+        for name in merge_tags([], names):
+            key = name.casefold()
+            if key not in ids:
+                ids[key] = conn.execute(
+                    "INSERT INTO tags (name) VALUES (?)", (name,)
+                ).lastrowid
+            out.append(ids[key])
+        return out
+
+    def _drop_unused_tags(self) -> None:
+        self._conn.execute(
+            "DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM score_tags)"
+        )
 
     # -------------------------------------------------------------- setlists
 

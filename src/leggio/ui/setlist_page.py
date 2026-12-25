@@ -48,7 +48,8 @@ class SetlistPage(Adw.NavigationPage):
         self.empty = Adw.StatusPage(
             icon_name="view-list-symbolic",
             title="Empty Setlist",
-            description="Add scores from the library with a long press or right click.",
+            description="Right-click a score in the library, or select it "
+                        "and open the menu.",
         )
 
         self.stack = Gtk.Stack()
