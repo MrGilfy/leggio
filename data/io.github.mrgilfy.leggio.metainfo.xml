@@ -9,7 +9,7 @@
   </replaces>
 
   <name>Leggio</name>
-  <summary>Your digital music stand</summary>
+  <summary>Read your sheet music</summary>
 
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
@@ -62,12 +62,12 @@
   <url type="bugtracker">https://github.com/MrGilfy/leggio/issues</url>
   <url type="vcs-browser">https://github.com/MrGilfy/leggio</url>
 
-  <!-- Amber, the complement of the icon's blue #1c71d8 (hue 40 against
-       213). WCAG contrast with the blue: 3.4:1 light, 2.3:1 dark; with
-       the icon's white page: 1.3:1 light, 9.5:1 dark. -->
+  <!-- Coral and wine red, warm against the blue of the icon. WCAG contrast
+       with the icon's stand #3584e4: 2.3:1 light, 2.2:1 dark; with its
+       white page: 1.7:1 light, 8.1:1 dark. -->
   <branding>
-    <color type="primary" scheme_preference="light">#ffd27a</color>
-    <color type="primary" scheme_preference="dark">#4f3a14</color>
+    <color type="primary" scheme_preference="light">#ffb8a3</color>
+    <color type="primary" scheme_preference="dark">#8c2f39</color>
   </branding>
 
   <categories>
