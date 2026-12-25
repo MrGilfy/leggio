@@ -48,7 +48,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "fit_mode": "page",         # page (whole page) | width
         "half_page": False,
         "spread": "auto",           # auto | single | double
-        "overlay_timeout": 4.0,
+        "overlay_timeout": 4.0,     # seconds; 0: until the next tap
         "tap_zones": True,
         "swipe": True,
     },
@@ -57,6 +57,23 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "thumb_width": 480,
     },
 }
+
+# What the preferences offer; the config file may hold any other value.
+OVERLAY_TIMEOUTS = (2.0, 4.0, 6.0, 10.0, 20.0, 0.0)
+
+
+def timeout_choices(current: float) -> list[float]:
+    """The timeouts to offer: shortest first, "until the next tap" last.
+    A value set by hand in the config file is offered too, so opening the
+    preferences never changes it."""
+    choices = {*OVERLAY_TIMEOUTS, max(current, 0.0)}
+    return sorted(choices, key=lambda seconds: (seconds == 0, seconds))
+
+
+def timeout_label(seconds: float) -> str:
+    if seconds <= 0:
+        return "Until I tap again"
+    return "1 second" if seconds == 1 else f"{seconds:g} seconds"
 
 
 def _fmt(value: Any) -> str:

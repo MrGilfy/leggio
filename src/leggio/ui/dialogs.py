@@ -14,7 +14,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
 from .. import APP_ID, __version__
-from ..config import Config
+from ..config import Config, timeout_choices, timeout_label
 from ..db import Database
 from ..models import Score
 from ..pdf import clean_title
@@ -245,7 +245,7 @@ class SetlistDialog(Adw.Dialog):
 
 
 class PreferencesDialog(Adw.PreferencesDialog):
-    """Library folders. Viewer settings arrive with the viewer."""
+    """Library folders and viewer settings."""
 
     __gtype_name__ = "LeggioPreferencesDialog"
 
@@ -272,6 +272,39 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
         self._rows: list[Adw.ActionRow] = []
         self._populate()
+
+        self.add(self._build_viewer_page())
+
+    def _build_viewer_page(self) -> Adw.PreferencesPage:
+        page = Adw.PreferencesPage(
+            title="Viewer", icon_name="leggio-whole-page-symbolic"
+        )
+        group = Adw.PreferencesGroup(title="Top Bar")
+        timeout = float(self.config.get("viewer", "overlay_timeout"))
+        group.add(self._choice_row(
+            "overlay_timeout",
+            "Hide after",
+            "How long the bar with the viewer's buttons stays on screen",
+            [(timeout_label(s), s) for s in timeout_choices(timeout)],
+            max(timeout, 0.0),
+        ))
+        page.add(group)
+        return page
+
+    def _choice_row(self, key: str, title: str, subtitle: str,
+                    choices: list[tuple[str, float]], current: float) -> Adw.ComboRow:
+        """A drop-down that saves one [viewer] setting."""
+        row = Adw.ComboRow(title=title, subtitle=subtitle)
+        row.set_model(Gtk.StringList.new([label for label, _value in choices]))
+        values = [value for _label, value in choices]
+        row.set_selected(values.index(current))
+
+        def selected(row, _pspec) -> None:
+            self.config.set("viewer", key, values[row.get_selected()])
+            self.config.save()
+
+        row.connect("notify::selected", selected)
+        return row
 
     def _populate(self) -> None:
         for row in self._rows:

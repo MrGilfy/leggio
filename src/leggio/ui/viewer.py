@@ -71,7 +71,6 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         self.spread_mode = config.get("viewer", "spread", "auto")
         self.tap_zones = bool(config.get("viewer", "tap_zones", True))
         self.swipe_enabled = bool(config.get("viewer", "swipe", True))
-        self.overlay_timeout = float(config.get("viewer", "overlay_timeout", 4.0))
 
         self.infos: dict[str, object] = {}
         self._suppress_tap = False
@@ -660,6 +659,12 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         self.area.queue_draw()
 
     # --------------------------------------------------------------- overlay
+
+    @property
+    def overlay_timeout(self) -> float:
+        """Seconds until the bar hides, 0 for "until the next tap". Read when
+        needed: the preferences can be opened over the viewer (Ctrl+,)."""
+        return float(self.ctx.config.get("viewer", "overlay_timeout"))
 
     def toggle_overlay(self) -> None:
         if self.overlay_revealer.get_reveal_child():
