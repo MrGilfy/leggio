@@ -65,3 +65,19 @@ def turn(index: int, page: int, delta: int, step: int,
     if index > 0:
         return (index - 1, last_screen(counts[index - 1], step))
     return (index, page)
+
+
+def preload_pages(first: int, last: int, count: int, reach: int,
+                  step: int = 1) -> list[int]:
+    """The pages to render before they are needed, most urgent first.
+
+    `first` and `last` are the pages on screen. Reaches `reach` pages both
+    ways, nearest first and ahead before behind, but never less than the
+    `step` pages of a whole screen, unless `reach` is 0.
+    """
+    if reach <= 0:
+        return []
+    pages = []
+    for distance in range(1, max(reach, step) + 1):
+        pages += [last + distance, first - distance]
+    return [page for page in pages if 0 <= page < count]

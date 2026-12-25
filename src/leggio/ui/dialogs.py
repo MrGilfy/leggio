@@ -14,7 +14,14 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
 from .. import APP_ID, __version__
-from ..config import Config, timeout_choices, timeout_label
+from ..config import (
+    Config,
+    clamp_preload,
+    preload_choices,
+    preload_label,
+    timeout_choices,
+    timeout_label,
+)
 from ..db import Database
 from ..models import Score
 from ..pdf import clean_title
@@ -287,6 +294,17 @@ class PreferencesDialog(Adw.PreferencesDialog):
             "How long the bar with the viewer's buttons stays on screen",
             [(timeout_label(s), s) for s in timeout_choices(timeout)],
             max(timeout, 0.0),
+        ))
+        page.add(group)
+
+        group = Adw.PreferencesGroup(title="Pages")
+        preload = clamp_preload(self.config.get("viewer", "preload_pages"))
+        group.add(self._choice_row(
+            "preload_pages",
+            "Prepare in advance",
+            "Pages ahead and behind. More helps on slow devices.",
+            [(preload_label(n), n) for n in preload_choices(preload)],
+            preload,
         ))
         page.add(group)
         return page

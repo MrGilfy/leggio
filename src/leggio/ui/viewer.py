@@ -24,8 +24,9 @@ import cairo  # noqa: E402
 from gi.repository import Adw, Gdk, GLib, Graphene, Gtk  # noqa: E402
 
 from .. import geometry, paging
+from ..config import clamp_preload
 from ..models import CropRect, Score
-from ..render import PRIORITY_PREFETCH, make_key
+from ..render import RenderKey, make_key
 from .annotate_mode import AnnotateModeMixin
 from .controls import AnnotateBar, ControlBar, CropBar
 from .crop_mode import CropModeMixin
@@ -238,6 +239,7 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
             GLib.source_remove(self._resize_source)
         self._resize_source = 0
         self._stop_overlay_timer()
+        self.ctx.render.prefetch([], self._on_rendered)    # drop what is waiting
         self._stop_flash()
         self.close_overview()
 
@@ -426,12 +428,15 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
 
         self._drawn_pages = drawn
 
-        signature = (self.score.path, tuple(drawn), round(scale, 4), spread)
+        reach = clamp_preload(self.ctx.config.get("viewer", "preload_pages"))
+        signature = (self.score.path, tuple(drawn), round(scale, 4), spread,
+                     reach, self.ctx.render.generation)
         if (not self._interacting and not self._resize_pending
                 and signature != self._prefetch_signature):
             self._prefetch_signature = signature
             GLib.idle_add(
-                self._prefetch, drawn, scale, spread, priority=GLib.PRIORITY_LOW
+                self._prefetch, drawn, scale, spread, reach,
+                priority=GLib.PRIORITY_LOW,
             )
 
     def _draw_page(self, ctx, page: int, x: float, y: float,
@@ -489,25 +494,26 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         ctx.fill()
         ctx.restore()
 
-    def _prefetch(self, drawn: list[int], scale: float, spread: bool) -> bool:
-        if not drawn:
+    def _page_key(self, page: int, scale: float) -> RenderKey:
+        content_w, content_h = self._content_size(page)
+        return make_key(
+            self.score.path, page,
+            round(content_w * scale), round(content_h * scale),
+            self.rotation, self.crop,
+        )
+
+    def _prefetch(self, drawn: list[int], scale: float, spread: bool,
+                  reach: int) -> bool:
+        if not drawn or not self.get_mapped():
             return False
-        count = self._page_count()
-        candidates = [drawn[-1] + 1, drawn[0] - 1]
-        if spread:
-            candidates += [drawn[-1] + 2, drawn[0] - 2]
-        for page in candidates:
-            if not (0 <= page < count):
-                continue
-            content_w, content_h = self._content_size(page)
-            key = make_key(
-                self.score.path, page,
-                round(content_w * scale), round(content_h * scale),
-                self.rotation, self.crop,
-            )
-            self.ctx.render.request(
-                key, self._on_rendered, priority=PRIORITY_PREFETCH
-            )
+        pages = paging.preload_pages(
+            drawn[0], drawn[-1], self._page_count(), reach, 2 if spread else 1
+        )
+        self.ctx.render.prefetch(
+            [self._page_key(page, scale) for page in pages],
+            self._on_rendered,
+            shown=[self._page_key(page, scale) for page in drawn],
+        )
         return False
 
     def _on_rendered(self, _key, _surface) -> bool:

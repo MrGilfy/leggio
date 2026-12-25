@@ -7,7 +7,7 @@ import pytest
 
 from leggio.geometry import content_size
 from leggio.models import CropRect
-from leggio.paging import last_screen, spread_suits, turn
+from leggio.paging import last_screen, preload_pages, spread_suits, turn
 
 # The scores from issue #18, by page count.
 GYMNOPEDIE, CHOPIN, FUR_ELISE, CLAIR_DE_LUNE = 3, 4, 3, 6
@@ -160,3 +160,18 @@ def test_rotation_and_crop_count_towards_the_page_shape():
 
 def test_a_page_without_a_size_is_not_a_spread():
     assert not spread_suits((1920, 1080), (0.0, 842.0))
+
+
+# ------------------------------------------------------------- preloading
+
+@pytest.mark.parametrize("shown, reach, step, pages", [
+    ((5, 5), 2, 1, [6, 4, 7, 3]),
+    ((0, 0), 2, 1, [1, 2]),             # nothing behind the first page
+    ((11, 11), 2, 1, [10, 9]),          # nor ahead of the last
+    ((4, 5), 1, 2, [6, 3, 7, 2]),       # a spread needs a whole screen
+    ((4, 5), 3, 2, [6, 3, 7, 2, 8, 1]),
+    ((5, 5), 0, 1, []),
+    ((4, 5), 0, 2, []),
+])
+def test_preload_pages(shown, reach, step, pages):
+    assert preload_pages(*shown, 12, reach, step) == pages

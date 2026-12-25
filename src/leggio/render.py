@@ -3,7 +3,8 @@
 
 Pages are rasterised on one background thread at their exact on-screen
 device-pixel size, cached as cairo image surfaces and blitted 1:1, so a page
-turn is a cache lookup. Neighbouring pages are prefetched at lower priority.
+turn is a cache lookup. Neighbouring pages are prefetched at lower priority,
+as many as fit a share of the cache.
 Only finished surfaces, never Poppler objects, reach the main loop.
 """
 
@@ -15,7 +16,7 @@ import queue
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 import cairo
 from gi.repository import GLib
@@ -32,6 +33,10 @@ MAX_DIMENSION = 8192
 # Documents kept open on the worker. A setlist paging across scores wants
 # more than one; beyond a handful the memory is not worth it.
 MAX_OPEN_DOCUMENTS = 4
+
+# The most of the cache that the pages on screen and the prefetched ones may
+# fill together. Beyond the whole of it they would push each other out.
+PRELOAD_SHARE = 0.75
 
 PRIORITY_INFO = 0
 PRIORITY_VISIBLE = 1
@@ -152,7 +157,11 @@ class RenderService:
         self._seq_lock = threading.Lock()
         self._stop = threading.Event()
         self._generation = 0
-        self._inflight: set[RenderKey] = set()
+        # Queued or rendering: the priority and generation that count for
+        # each page. A job in the queue that says otherwise is out of date.
+        self._pending: dict[RenderKey, tuple[int, int]] = {}
+        self._prefetch_keys: frozenset[RenderKey] = frozenset()
+        self._pending_lock = threading.Lock()
         self._documents: "OrderedDict[str, object]" = OrderedDict()
         self._info: dict[str, DocumentInfo] = {}
         self._thread = threading.Thread(
@@ -169,6 +178,10 @@ class RenderService:
     def invalidate(self) -> int:
         """Drop queued work that has not started (after a resize or rotation)."""
         self._generation += 1
+        return self._generation
+
+    @property
+    def generation(self) -> int:
         return self._generation
 
     # --------------------------------------------------------------- queueing
@@ -201,14 +214,47 @@ class RenderService:
         surface = self.cache.get(key)
         if surface is not None:
             return surface
-        if key in self._inflight:
-            return None
-        self._inflight.add(key)
+        generation = self._generation
+        with self._pending_lock:
+            pending = self._pending.get(key)
+            if (pending is not None and pending[0] <= priority
+                    and pending[1] == generation):
+                return None
+            # New, or more urgent than when it was queued: a page still
+            # waiting as a prefetch has been turned to.
+            self._pending[key] = (priority, generation)
         self._queue.put((
             priority, self._next_seq(),
-            ("render", key, callback, self._generation),
+            ("render", key, callback, priority, generation),
         ))
         return None
+
+    def prefetch(
+        self,
+        keys: Iterable[RenderKey],
+        callback: Callable[[RenderKey, cairo.ImageSurface], None],
+        shown: Iterable[RenderKey] = (),
+    ) -> list[RenderKey]:
+        """Render `keys`, most urgent first, before they are needed.
+
+        Replaces the previous call: pages it asked for that are still
+        waiting and not wanted any more are dropped. Stops where the pages
+        and those on screen (`shown`) would take more than PRELOAD_SHARE of
+        the cache. Returns the keys that fit.
+        """
+        room = self.cache.max_bytes * PRELOAD_SHARE
+        room -= sum(key.nbytes for key in shown)
+        wanted = []
+        for key in keys:
+            room -= key.nbytes
+            if room < 0:
+                break
+            wanted.append(key)
+        with self._pending_lock:
+            self._prefetch_keys = frozenset(wanted)
+        for key in wanted:
+            self.request(key, callback, priority=PRIORITY_PREFETCH)
+        return wanted
 
     # ----------------------------------------------------------------- worker
 
@@ -221,7 +267,7 @@ class RenderService:
                 if job[0] == "info":
                     self._do_info(job[1], job[2])
                 else:
-                    self._do_render(job[1], job[2], job[3])
+                    self._do_render(*job[1:])
             except Exception:
                 log.exception("render worker error")
 
@@ -252,10 +298,23 @@ class RenderService:
         self._info[path] = info
         GLib.idle_add(callback, info)
 
-    def _do_render(self, key: RenderKey, callback, generation: int) -> None:
+    def _still_wanted(self, key: RenderKey, priority: int,
+                      generation: int) -> bool:
+        with self._pending_lock:
+            if self._pending.get(key) != (priority, generation):
+                return False    # asked for again since, with its own job
+            if generation == self._generation and (
+                    priority != PRIORITY_PREFETCH or key in self._prefetch_keys):
+                return True
+            # The geometry or the position moved on while this sat in the queue.
+            del self._pending[key]
+            return False
+
+    def _do_render(self, key: RenderKey, callback, priority: int,
+                   generation: int) -> None:
+        if not self._still_wanted(key, priority, generation):
+            return
         try:
-            if generation != self._generation:
-                return  # geometry moved on while this sat in the queue
             if self.cache.get(key) is not None:
                 return
 
@@ -293,7 +352,9 @@ class RenderService:
         except (PdfError, cairo.Error, MemoryError) as exc:
             log.warning("could not render %s p%d: %s", key.path, key.page, exc)
         finally:
-            self._inflight.discard(key)
+            with self._pending_lock:
+                if self._pending.get(key) == (priority, generation):
+                    del self._pending[key]
 
 
 def make_key(

@@ -49,6 +49,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "half_page": False,
         "spread": "auto",           # auto | single | double
         "overlay_timeout": 4.0,     # seconds; 0: until the next tap
+        "preload_pages": 2,         # rendered ahead and behind, up to 10
         "tap_zones": True,
         "swipe": True,
     },
@@ -60,6 +61,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 
 # What the preferences offer; the config file may hold any other value.
 OVERLAY_TIMEOUTS = (2.0, 4.0, 6.0, 10.0, 20.0, 0.0)
+PRELOAD_PAGES = (0, 1, 2, 3, 5, 10)
+# However many are asked for, preloading also stops at a share of the page
+# cache (render.PRELOAD_SHARE), so large pages can't fill the memory.
+MAX_PRELOAD_PAGES = 10
 
 
 def timeout_choices(current: float) -> list[float]:
@@ -74,6 +79,20 @@ def timeout_label(seconds: float) -> str:
     if seconds <= 0:
         return "Until I tap again"
     return "1 second" if seconds == 1 else f"{seconds:g} seconds"
+
+
+def clamp_preload(pages: float) -> int:
+    return min(max(int(pages), 0), MAX_PRELOAD_PAGES)
+
+
+def preload_choices(current: float) -> list[int]:
+    return sorted({*PRELOAD_PAGES, clamp_preload(current)})
+
+
+def preload_label(pages: int) -> str:
+    if pages == 0:
+        return "Off"
+    return "1 page" if pages == 1 else f"{pages} pages"
 
 
 def _fmt(value: Any) -> str:
