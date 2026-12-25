@@ -19,32 +19,22 @@
   </developer>
 
   <description>
-    <p>
-      Leggio shows your sheet music PDFs on screen, so you can put a laptop
-      or tablet on a music stand and play from it instead of from paper.
-    </p>
-    <p>
-      It keeps a library of your scores, which you can search by title,
-      composer or tag and group into setlists. Scores open fullscreen with
-      nothing else in the way, and pages turn instantly.
-    </p>
-    <p>What it does:</p>
+    <p>Leggio shows your sheet music on your computer, laptop or tablet,
+    so you can play from a screen instead of paper.</p>
+    <p>Keep your scores in a library with tags and setlists. Open one and
+    it fills the screen, with the white margins trimmed away. Leggio
+    remembers where you stopped and keeps the screen awake while you
+    play.</p>
     <ul>
-      <li>Cuts off the white margins, so the notes fill the screen</li>
-      <li>Turn pages by tap, swipe, keyboard or Bluetooth pedal, also half a page at a time</li>
-      <li>Two pages side by side on a wide screen, one page on a tall one</li>
-      <li>Add jump links to a D.S., D.C. or To Coda, then follow them with one tap</li>
-      <li>Bookmarks and a page overview, for finding your way in long scores</li>
-      <li>Draw on a score with a pen, highlighter, eraser and musical symbols</li>
-      <li>Export a score or a setlist as a PDF with your annotations drawn in</li>
-      <li>Night mode turns pages white-on-black for dark stages</li>
-      <li>A setlist reads as one long document, several scores in a row</li>
-      <li>Remembers where you stopped in each score, and keeps the screen from going to sleep while you play</li>
+      <li>Turn pages by tap, swipe, keyboard or Bluetooth pedal</li>
+      <li>Half-page turns, so you can see what's coming next</li>
+      <li>Two pages side by side on a wide screen</li>
+      <li>Jump links for D.S., D.C. and Coda</li>
+      <li>Bookmarks and a page overview for long scores</li>
+      <li>Draw and add musical symbols to your scores</li>
+      <li>Export a score or a whole setlist as PDF with your markings</li>
+      <li>Night mode for dark stages</li>
     </ul>
-    <p>
-      Your PDF files are never changed. Everything Leggio saves is kept in
-      its own library. The Flatpak only sees the folders you choose.
-    </p>
   </description>
 
   <launchable type="desktop-id">io.github.mrgilfy.leggio.desktop</launchable>

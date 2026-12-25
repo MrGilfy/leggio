@@ -19,7 +19,8 @@ The version lives only in `src/leggio/__init__.py`.
 1. Set `__version__` and check it with `make version`.
 2. Add a `<release version="X.Y.Z" date="YYYY-MM-DD">` block at the top of
    `<releases>` in `data/io.github.mrgilfy.leggio.metainfo.xml`. App stores
-   show these notes, so write them for users, not as a list of commits.
+   show these notes. Keep them short and write them for users: say what
+   they will notice, not which code changed.
 3. Run the checks above.
 4. Commit, tag and push. The tag is `v` plus the exact version:
 
