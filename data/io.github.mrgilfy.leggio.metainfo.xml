@@ -41,16 +41,20 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/MrGilfy/leggio/main/data/screenshots/library.png</image>
-      <caption>The score library, with tags and setlists</caption>
+      <image>https://raw.githubusercontent.com/MrGilfy/leggio/v0.4.5/data/screenshots/library.png</image>
+      <caption>Your sheet music library with tags and setlists</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/MrGilfy/leggio/main/data/screenshots/viewer-night.png</image>
-      <caption>A score in night mode, two pages side by side</caption>
+      <image>https://raw.githubusercontent.com/MrGilfy/leggio/v0.4.5/data/screenshots/viewer.png</image>
+      <caption>Draw on your scores and add musical symbols</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/MrGilfy/leggio/main/data/screenshots/overview.png</image>
-      <caption>The page overview with bookmarks</caption>
+      <image>https://raw.githubusercontent.com/MrGilfy/leggio/v0.4.5/data/screenshots/overview.png</image>
+      <caption>All pages of a score with bookmarks</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/MrGilfy/leggio/v0.4.5/data/screenshots/viewer-night.png</image>
+      <caption>Night mode for dark stages</caption>
     </screenshot>
   </screenshots>
 

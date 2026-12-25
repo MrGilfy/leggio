@@ -21,11 +21,12 @@ a score, jump to a D.S. or coda with one tap, bookmark long scores and
 export them as PDFs, and your PDF files are never changed.
 
 <p align="center">
-  <img src="data/screenshots/library.png" alt="The score library" width="49%">
-  <img src="data/screenshots/viewer-night.png" alt="A score in night mode" width="49%">
+  <img src="data/screenshots/library.png" alt="Your sheet music library with tags and setlists" width="49%">
+  <img src="data/screenshots/viewer.png" alt="Draw on your scores and add musical symbols" width="49%">
 </p>
 <p align="center">
-  <img src="data/screenshots/overview.png" alt="The page overview with bookmarks" width="98.5%">
+  <img src="data/screenshots/overview.png" alt="All pages of a score with bookmarks" width="49%">
+  <img src="data/screenshots/viewer-night.png" alt="Night mode for dark stages" width="49%">
 </p>
 
 ## Install

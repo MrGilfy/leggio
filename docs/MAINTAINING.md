@@ -21,8 +21,11 @@ The version lives only in `src/leggio/__init__.py`.
    `<releases>` in `data/io.github.mrgilfy.leggio.metainfo.xml`. App stores
    show these notes. Keep them short and write them for users: say what
    they will notice, not which code changed.
-3. Run the checks above.
-4. Commit, tag and push. The tag is `v` plus the exact version:
+3. If the release has new screenshots, change the tag in the image URLs in
+   the metainfo to the new one. They point to a tag rather than `main`, so
+   that they always show the version they were taken for.
+4. Run the checks above.
+5. Commit, tag and push. The tag is `v` plus the exact version:
 
    ```sh
    git commit -am "Release X.Y.Z"
