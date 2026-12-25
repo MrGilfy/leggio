@@ -15,6 +15,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
+from ..models import Score
+
 
 class SetlistPage(Adw.NavigationPage):
     __gtype_name__ = "LeggioSetlistPage"
@@ -60,6 +62,7 @@ class SetlistPage(Adw.NavigationPage):
             icon_name="media-playback-start-symbolic", label="Open"
         ))
         play.add_css_class("suggested-action")
+        play.set_tooltip_text("Open the whole setlist")
         play.connect("clicked", self._on_open)
         header.pack_end(play)
 
@@ -120,6 +123,14 @@ class SetlistPage(Adw.NavigationPage):
                 row.add_css_class("error")
             row.set_subtitle(subtitle)
 
+            single = Gtk.Button(label="Open")
+            single.add_css_class("flat")
+            single.set_valign(Gtk.Align.CENTER)
+            single.set_sensitive(not score.missing)
+            single.set_tooltip_text("Open only this score")
+            single.connect("clicked", self._on_open_single, score)
+            row.add_suffix(single)
+
             up = Gtk.Button.new_from_icon_name("go-up-symbolic")
             up.add_css_class("flat")
             up.set_valign(Gtk.Align.CENTER)
@@ -176,6 +187,10 @@ class SetlistPage(Adw.NavigationPage):
             self.ctx.toast("Nothing to open — every file is missing")
             return
         self.ctx.open_setlist(self.setlist_id, playable)
+
+    def _on_open_single(self, _button, score: Score) -> None:
+        # On top of this page, so closing the score comes back to it.
+        self.ctx.open_score(score)
 
     def _on_export(self, *_args) -> None:
         self.ctx.exporter.start(self, list(self._scores), self.get_title(),
