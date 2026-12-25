@@ -21,7 +21,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 import cairo  # noqa: E402
-from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Graphene, Gtk  # noqa: E402
 
 from .. import geometry, paging
 from ..models import CropRect, Score
@@ -46,6 +46,18 @@ SAVE_DEBOUNCE_MS = 700
 def _normalise_fit(value: object) -> str:
     """Accept the legacy "height" spelling from older configs and rows."""
     return "width" if value == "width" else "page"
+
+
+def _menu_buttons(widget: Gtk.Widget) -> list[Gtk.MenuButton]:
+    """Every menu button inside `widget`."""
+    if isinstance(widget, Gtk.MenuButton):
+        return [widget]
+    found = []
+    child = widget.get_first_child()
+    while child is not None:
+        found += _menu_buttons(child)
+        child = child.get_next_sibling()
+    return found
 
 
 class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
@@ -137,6 +149,18 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         self.overlay_revealer.set_valign(Gtk.Align.START)
         self.overlay_revealer.set_reveal_child(False)
 
+        # The bars stay while the pointer is on them or one of their menus is
+        # open. The revealer includes the margin above them, so a pointer at
+        # the very top of the screen counts too.
+        self._overlay_pointer = Gtk.EventControllerMotion.new()
+        self._overlay_pointer.connect(
+            "notify::contains-pointer", self._on_overlay_hold_changed
+        )
+        self.overlay_revealer.add_controller(self._overlay_pointer)
+        self._overlay_menus = _menu_buttons(bars)
+        for button in self._overlay_menus:
+            button.connect("notify::active", self._on_overlay_hold_changed)
+
         self.status = Gtk.Label(label="Loading…")
         self.status.add_css_class("viewer-status")
         self.status.set_can_target(False)
@@ -210,10 +234,10 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         self.ctx.inhibitor.uninhibit()
         if window is not None:
             window.unfullscreen()
-        for source in (self._resize_source, self._overlay_source):
-            if source:
-                GLib.source_remove(source)
-        self._resize_source = self._overlay_source = 0
+        if self._resize_source:
+            GLib.source_remove(self._resize_source)
+        self._resize_source = 0
+        self._stop_overlay_timer()
         self._stop_flash()
         self.close_overview()
 
@@ -675,24 +699,54 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
     def show_overlay(self) -> None:
         self._sync_controls()
         self.overlay_revealer.set_reveal_child(True)
-        if self._overlay_source:
-            GLib.source_remove(self._overlay_source)
-        self._overlay_source = 0
-        if self.overlay_timeout > 0 and not self.crop_mode:
+        self._restart_overlay_timer()
+
+    def _overlay_held(self) -> bool:
+        """Whether the pointer is on the bars, or one of their menus is open."""
+        if any(button.get_active() for button in self._overlay_menus):
+            return True
+        # The real position: a motion controller keeps believing the pointer
+        # is inside when a bar is hidden after its menu was used.
+        window = self.get_root()
+        surface = window.get_surface() if window is not None else None
+        seat = surface.get_display().get_default_seat() if surface else None
+        pointer = seat.get_pointer() if seat is not None else None
+        if pointer is None:
+            return False
+        inside, x, y, _mask = surface.get_device_position(pointer)
+        known, bounds = self.overlay_revealer.compute_bounds(window)
+        if not inside or not known:
+            return False
+        left, top = window.get_surface_transform()
+        return bounds.contains_point(Graphene.Point().init(x - left, y - top))
+
+    def _on_overlay_hold_changed(self, *_args) -> None:
+        # Counts from the start again once the pointer leaves or a menu closes.
+        self._restart_overlay_timer()
+
+    def _restart_overlay_timer(self) -> None:
+        self._stop_overlay_timer()
+        if (self.overlay_timeout > 0 and self.get_mapped()
+                and self.overlay_revealer.get_reveal_child()
+                and not self.crop_mode and not self.annotate_mode):
             self._overlay_source = GLib.timeout_add(
                 int(self.overlay_timeout * 1000), self._on_overlay_timeout
             )
 
-    def _on_overlay_timeout(self) -> bool:
+    def _stop_overlay_timer(self) -> None:
+        if self._overlay_source:
+            GLib.source_remove(self._overlay_source)
         self._overlay_source = 0
-        if not self.crop_mode:
-            self.overlay_revealer.set_reveal_child(False)
+
+    def _on_overlay_timeout(self) -> bool:
+        if self._overlay_held():
+            return True     # look again after the same time
+        self._overlay_source = 0
+        self.overlay_revealer.set_reveal_child(False)
         return False
 
     def _hide_overlay(self) -> None:
-        if self._overlay_source:
-            GLib.source_remove(self._overlay_source)
-            self._overlay_source = 0
+        self._stop_overlay_timer()
         self.overlay_revealer.set_reveal_child(False)
 
     def _sync_controls(self) -> None:

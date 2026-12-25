@@ -11,7 +11,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gtk  # noqa: E402
 
 from .. import annotation_paint, geometry
 from ..models import Annotation
@@ -405,9 +405,7 @@ class AnnotateModeMixin:
         self.control_bar.set_visible(False)
         self.annotate_bar.set_visible(True)
         self.overlay_revealer.set_reveal_child(True)
-        if self._overlay_source:
-            GLib.source_remove(self._overlay_source)
-            self._overlay_source = 0
+        self._stop_overlay_timer()
         self._sync_annotate_bar()
         self.area.queue_draw()
 

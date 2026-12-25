@@ -65,9 +65,7 @@ class CropModeMixin:
         self.control_bar.set_visible(False)
         self.crop_bar.set_visible(True)
         self.overlay_revealer.set_reveal_child(True)
-        if self._overlay_source:
-            GLib.source_remove(self._overlay_source)
-            self._overlay_source = 0
+        self._stop_overlay_timer()
         self.area.queue_draw()
 
     def exit_crop_mode(self, save: bool) -> None:
