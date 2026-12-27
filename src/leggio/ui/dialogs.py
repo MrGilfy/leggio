@@ -465,7 +465,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
             given = [*rule.tags, *(["subfolder names"] if rule.subfolders else [])]
             tags_line = f"\nTags: {', '.join(given)}" if given else ""
             row.set_subtitle(shown + tags_line)
-            edit = Gtk.Button.new_from_icon_name("document-edit-symbolic")
+            edit = Gtk.Button.new_from_icon_name("leggio-annotate-symbolic")
             edit.set_valign(Gtk.Align.CENTER)
             edit.add_css_class("flat")
             edit.set_tooltip_text("Tags for new scores in this folder")
