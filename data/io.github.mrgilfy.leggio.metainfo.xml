@@ -62,12 +62,12 @@
   <url type="bugtracker">https://github.com/MrGilfy/leggio/issues</url>
   <url type="vcs-browser">https://github.com/MrGilfy/leggio</url>
 
-  <!-- Coral and wine red, warm against the blue of the icon. WCAG contrast
-       with the icon's stand #3584e4: 2.3:1 light, 2.2:1 dark; with its
-       white page: 1.7:1 light, 8.1:1 dark. -->
+  <!-- A lighter and a darker shade of the icon's blue. WCAG contrast
+       with the icon's stand #3584e4: 2.3:1 light, 2.5:1 dark; with its
+       white page: 1.6:1 light, 9.3:1 dark. -->
   <branding>
-    <color type="primary" scheme_preference="light">#ffb8a3</color>
-    <color type="primary" scheme_preference="dark">#8c2f39</color>
+    <color type="primary" scheme_preference="light">#a8ceff</color>
+    <color type="primary" scheme_preference="dark">#1c448c</color>
   </branding>
 
   <categories>
