@@ -88,7 +88,7 @@ sudo make install PREFIX=/usr
 | Show or hide controls | Tap the centre | `M` |
 | Zoom | Pinch | `+` `-` `0` |
 | Draw, crop, rotate, export a PDF | Buttons in the top bar | `A` `C` `R` `E` |
-| Half-page turns, night mode | Buttons in the top bar | `H` `N` |
+| Half-page turns, two-page spread, night mode | Buttons in the top bar | `H` `D` `N` |
 | Follow a jump link, then go back | Tap its marker, then Back | `J` `B` |
 | Pages and bookmarks, add a bookmark | Grid button in the top bar | `G` `K` |
 | Leave or enter fullscreen | | `F11` |

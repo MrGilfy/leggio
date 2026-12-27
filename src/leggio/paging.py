@@ -34,6 +34,15 @@ def spread_suits(screen: tuple[float, float], page: tuple[float, float],
     return double >= SPREAD_MIN_SCALE * single
 
 
+def shows_spread(mode: str, screen: tuple[float, float],
+                 page: tuple[float, float], gap: float = 0.0) -> bool:
+    """Whether two pages are on screen in this mode: "single" and "double"
+    are the player's own choice, "auto" goes by what suits the screen."""
+    if mode in ("single", "double"):
+        return mode == "double"
+    return spread_suits(screen, page, gap)
+
+
 def last_screen(count: int, step: int) -> int:
     """The first page of a score's last screen."""
     last = max(count - 1, 0)

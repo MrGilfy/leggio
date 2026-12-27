@@ -7,7 +7,13 @@ import pytest
 
 from leggio.geometry import content_size
 from leggio.models import CropRect
-from leggio.paging import last_screen, preload_pages, spread_suits, turn
+from leggio.paging import (
+    last_screen,
+    preload_pages,
+    shows_spread,
+    spread_suits,
+    turn,
+)
 
 # The scores from issue #18, by page count.
 GYMNOPEDIE, CHOPIN, FUR_ELISE, CLAIR_DE_LUNE = 3, 4, 3, 6
@@ -160,6 +166,32 @@ def test_rotation_and_crop_count_towards_the_page_shape():
 
 def test_a_page_without_a_size_is_not_a_spread():
     assert not spread_suits((1920, 1080), (0.0, 842.0))
+
+
+@pytest.mark.parametrize("screen", [(1920, 1080), (1080, 1920)])
+@pytest.mark.parametrize("page", [A4, A4_LANDSCAPE])
+def test_a_chosen_mode_wins_over_what_suits_the_screen(screen, page):
+    assert shows_spread("double", screen, page, gap=24)
+    assert not shows_spread("single", screen, page, gap=24)
+
+
+@pytest.mark.parametrize("screen, page, spread", [
+    ((1920, 1080), A4, True),
+    ((1920, 1080), A4_LANDSCAPE, False),
+    ((1080, 1920), A4, False),
+])
+def test_the_automatic_mode_goes_by_the_screen_and_the_page(screen, page, spread):
+    assert shows_spread("auto", screen, page, gap=24) is spread
+
+
+@pytest.mark.parametrize("mode", ["auto", "single", "double"])
+@pytest.mark.parametrize("screen", [(1920, 1080), (1080, 1920)])
+@pytest.mark.parametrize("page", [A4, A4_LANDSCAPE])
+def test_switching_always_changes_what_is_shown(mode, screen, page):
+    # Issue #24: also away from a layout the automatic mode has picked.
+    before = shows_spread(mode, screen, page, gap=24)
+    chosen = "single" if before else "double"
+    assert shows_spread(chosen, screen, page, gap=24) is not before
 
 
 # ------------------------------------------------------------- preloading

@@ -80,7 +80,7 @@ class ControlBar(Gtk.Box):
         self.append(self.half_button)
 
         self.spread_button = _toggle(
-            "leggio-spread-symbolic", "Two-page spread", viewer.set_spread
+            "leggio-spread-symbolic", "Two-page spread (D)", viewer.set_spread
         )
         self.append(self.spread_button)
 

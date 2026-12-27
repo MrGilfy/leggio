@@ -333,14 +333,10 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
     # -------------------------------------------------------------- geometry
 
     def _spread_active(self, width: float, height: float) -> bool:
-        if self.spread_mode == "double":
-            return True
-        if self.spread_mode == "single":
-            return False
         # Automatic: only when the pages stay readable, so not for
         # landscape pages on anything but a very wide screen.
-        return paging.spread_suits(
-            (width, height), self._content_size(self.page), GAP
+        return paging.shows_spread(
+            self.spread_mode, (width, height), self._content_size(self.page), GAP
         )
 
     def _half_active(self, width: float, height: float) -> bool:
@@ -662,6 +658,8 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         )
         self.score.spread_override = self.spread_mode
         self.offset = 0.0
+        # Panned for the other layout, the page could end up off screen.
+        self.pan_x = 0.0
         self.area.queue_draw()
         self._sync_controls()
 
@@ -869,6 +867,9 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         if keyval in (Gdk.KEY_h, Gdk.KEY_H):
             self.set_half_page(not self.half)
             self._sync_controls()
+            return True
+        if keyval in (Gdk.KEY_d, Gdk.KEY_D):
+            self.set_spread(not self._spread_active(*self._device_size()))
             return True
         if keyval in (Gdk.KEY_f, Gdk.KEY_F):
             self.set_fit_width(self.fit != "width")
