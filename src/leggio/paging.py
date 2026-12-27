@@ -9,7 +9,7 @@ first page rather than being paired with it.
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Optional, Sequence
 
 # In the automatic mode a spread is used while its pages are drawn at
 # least this large compared with one page on its own. Two upright pages
@@ -41,6 +41,16 @@ def shows_spread(mode: str, screen: tuple[float, float],
     if mode in ("single", "double"):
         return mode == "double"
     return spread_suits(screen, page, gap)
+
+
+def score_layout(fit: Optional[str], spread: Optional[str],
+                 default_fit: str, default_spread: str) -> tuple[str, str]:
+    """The fit ("page" or "width") and the spread mode of a score: what was
+    chosen for it, or else the defaults from the settings."""
+    if spread not in ("auto", "single", "double"):
+        spread = default_spread
+    # Older configs and rows say "height" for the whole page.
+    return ("width" if (fit or default_fit) == "width" else "page", spread)
 
 
 def last_screen(count: int, step: int) -> int:

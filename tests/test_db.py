@@ -348,6 +348,18 @@ def test_setlist_keeps_order(db, tmp_path):
     assert (listed.name, listed.item_count) == ("Gig", 3)
 
 
+def test_a_score_twice_in_a_setlist_is_one_object(db, tmp_path):
+    # What the viewer changes on the first one, it finds on the second.
+    a, b = (scan(db, tmp_path / f"{n}.pdf")[0] for n in "ab")
+    setlist = db.create_setlist("Gig")
+    for score_id in (a, b, a):
+        db.add_to_setlist(setlist, score_id)
+    first, other, again = db.setlist_scores(setlist)
+    assert [first.id, other.id, again.id] == [a, b, a]
+    assert first is again
+    assert first is not other
+
+
 def test_rename_and_delete_setlist(db):
     setlist = db.create_setlist("Gig")
     db.rename_setlist(setlist, "Concert")

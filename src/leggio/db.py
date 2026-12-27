@@ -708,6 +708,8 @@ class Database:
             self._conn.commit()
 
     def setlist_scores(self, setlist_id: int) -> list[Score]:
+        """In playing order. A score that is in the setlist twice is the same
+        object both times, so a change to one shows on the other."""
         with self._lock:
             tags = self._tags_map()
             rows = self._conn.execute(
@@ -716,7 +718,10 @@ class Database:
                 "WHERE i.setlist_id = ? ORDER BY i.position",
                 (setlist_id,),
             ).fetchall()
-            return [Score.from_row(r, tags.get(r["id"], ())) for r in rows]
+            scores = {
+                r["id"]: Score.from_row(r, tags.get(r["id"], ())) for r in rows
+            }
+            return [scores[r["id"]] for r in rows]
 
     # ----------------------------------------------------------- annotations
 

@@ -44,11 +44,6 @@ RESIZE_DEBOUNCE_MS = 150
 SAVE_DEBOUNCE_MS = 700
 
 
-def _normalise_fit(value: object) -> str:
-    """Accept the legacy "height" spelling from older configs and rows."""
-    return "width" if value == "width" else "page"
-
-
 def _menu_buttons(widget: Gtk.Widget) -> list[Gtk.MenuButton]:
     """Every menu button inside `widget`."""
     if isinstance(widget, Gtk.MenuButton):
@@ -78,10 +73,9 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         self.zoom = 1.0
         self.pan_x = 0.0
 
+        self._load_layout()
         config = ctx.config
-        self.fit = _normalise_fit(config.get("viewer", "fit_mode", "page"))
         self.half = bool(config.get("viewer", "half_page", False))
-        self.spread_mode = config.get("viewer", "spread", "auto")
         self.tap_zones = bool(config.get("viewer", "tap_zones", True))
         self.swipe_enabled = bool(config.get("viewer", "swipe", True))
 
@@ -317,10 +311,15 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         score = self.score
         self.page = max(0, score.last_page)
         self.offset = min(max(score.last_offset, 0.0), 0.999)
-        if score.fit_mode:
-            self.fit = _normalise_fit(score.fit_mode)
-        if score.spread_override in ("auto", "single", "double"):
-            self.spread_mode = score.spread_override
+
+    def _load_layout(self) -> None:
+        """Fit and one or two pages the way this score is read."""
+        config = self.ctx.config
+        self.fit, self.spread_mode = paging.score_layout(
+            self.score.fit_mode, self.score.spread_override,
+            config.get("viewer", "fit_mode", "page"),
+            config.get("viewer", "spread", "auto"),
+        )
 
     def _clamp_page(self) -> None:
         count = self._page_count()
@@ -568,10 +567,9 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         if index != self.index:
             self._switch_score(index)
             if delta < 0:
-                # The previous score may be laid out differently from the
-                # one just left: upright pages in a spread before a
-                # landscape score shown a page at a time.
-                self.page = 0
+                # The previous score has a layout of its own. The automatic
+                # mode goes by the shape of the pages it ends on.
+                self.page = paging.last_screen(counts[index], 2)
                 step = 2 if self._spread_active(width, height) else 1
                 page = paging.last_screen(counts[index], step)
         self.page = page
@@ -605,6 +603,10 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
     def _switch_score(self, index: int) -> None:
         self._flush_save()
         self.index = index
+        self._load_layout()
+        # Not the page of the score just left, which this one may not have:
+        # the automatic mode looks at the shape of the page.
+        self.page = 0
         self.offset = 0.0
         self.pan_x = 0.0
         self.zoom = 1.0
@@ -994,6 +996,7 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
             return
         self._interacting = False
         self._advance(0.0)  # renormalise page/offset after a vertical pan
+        self._sync_controls()
         self.area.queue_draw()
         self._schedule_save()
 
@@ -1016,6 +1019,7 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         if self._last_page_h > 0 and self.zoom > 1.01:
             self.offset += (dy * 60) / self._last_page_h
             self._advance(0.0)
+            self._sync_controls()
         else:
             self.turn(1 if dy > 0 else -1)
         self.area.queue_draw()

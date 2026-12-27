@@ -10,6 +10,7 @@ from leggio.models import CropRect
 from leggio.paging import (
     last_screen,
     preload_pages,
+    score_layout,
     shows_spread,
     spread_suits,
     turn,
@@ -192,6 +193,33 @@ def test_switching_always_changes_what_is_shown(mode, screen, page):
     before = shows_spread(mode, screen, page, gap=24)
     chosen = "single" if before else "double"
     assert shows_spread(chosen, screen, page, gap=24) is not before
+
+
+# ------------------------------------------------- the layout of a score
+
+@pytest.mark.parametrize("fit, spread, layout", [
+    ("width", "double", ("width", "double")),
+    ("page", "single", ("page", "single")),
+    ("page", "auto", ("page", "auto")),
+    ("height", "auto", ("page", "auto")),       # from an older library
+])
+@pytest.mark.parametrize("defaults", [("page", "auto"), ("width", "single")])
+def test_a_score_keeps_its_own_layout(fit, spread, layout, defaults):
+    assert score_layout(fit, spread, *defaults) == layout
+
+
+@pytest.mark.parametrize("defaults, layout", [
+    (("page", "auto"), ("page", "auto")),
+    (("width", "double"), ("width", "double")),
+    (("height", "single"), ("page", "single")),
+])
+def test_a_score_without_a_choice_gets_the_defaults(defaults, layout):
+    assert score_layout(None, None, *defaults) == layout
+
+
+def test_fit_and_spread_are_chosen_separately():
+    assert score_layout("width", None, "page", "single") == ("width", "single")
+    assert score_layout(None, "double", "width", "auto") == ("width", "double")
 
 
 # ------------------------------------------------------------- preloading
