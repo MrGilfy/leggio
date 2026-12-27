@@ -832,7 +832,7 @@ class LibraryPage(Adw.NavigationPage):
             return      # the banner already says why nothing was found
         if not parts:
             parts.append(f"{result.found} scores, nothing changed")
-        self._scan_toast("Scan complete — " + ", ".join(parts))
+        self._scan_toast("Scan complete: " + ", ".join(parts))
 
     def _scan_toast(self, message: str) -> None:
         # Scans run in the background; their news never covers a score.

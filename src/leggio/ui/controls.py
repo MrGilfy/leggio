@@ -74,7 +74,7 @@ class ControlBar(Gtk.Box):
 
         self.half_button = _toggle(
             "leggio-half-page-symbolic",
-            "Half-page turns — show the next system before the turn",
+            "Half-page turns: show the next system before the turn",
             viewer.set_half_page,
         )
         self.append(self.half_button)
@@ -86,7 +86,7 @@ class ControlBar(Gtk.Box):
 
         self.night_button = _toggle(
             "leggio-night-symbolic",
-            "Night mode — invert page colours (N)",
+            "Night mode: invert page colours (N)",
             viewer.set_night_mode,
         )
         self.append(self.night_button)
@@ -180,8 +180,8 @@ class AnnotateBar(Gtk.Box):
         for tool, icon, tip in (
             ("pen", "leggio-annotate-symbolic", "Pen"),
             ("highlighter", None, "Highlighter"),
-            ("eraser", None, "Eraser — removes a whole stroke"),
-            ("link", None, "Jump link — tap the source, then the target (L)"),
+            ("eraser", None, "Eraser: removes a whole stroke"),
+            ("link", None, "Jump link: tap the source, then the target (L)"),
         ):
             button = Gtk.ToggleButton()
             if icon is not None:

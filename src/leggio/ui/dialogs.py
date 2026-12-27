@@ -473,7 +473,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
             row.add_suffix(edit)
             row.set_activatable_widget(edit)
             if not is_reachable(directory):
-                row.set_subtitle(f"{shown}  —  can't be opened{tags_line}")
+                row.set_subtitle(f"{shown}\nCan't be opened{tags_line}")
                 row.add_css_class("error")
                 again = Gtk.Button.new_from_icon_name("document-open-symbolic")
                 again.set_valign(Gtk.Align.CENTER)

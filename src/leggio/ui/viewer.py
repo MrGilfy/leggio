@@ -762,7 +762,7 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         self.control_bar.sync(
             title=self.score.title,
             position=f"{self.index + 1} of {len(self.scores)}" if in_setlist else "",
-            page_text=f"{self.page + 1} / {count}" if count else "—",
+            page_text=f"{self.page + 1} / {count}" if count else "",
             fit_width=self.fit == "width",
             half=self.half,
             night=self.night,

@@ -120,7 +120,7 @@ class SetlistPage(Adw.NavigationPage):
             row = Adw.ActionRow(title=f"{index + 1}.  {score.title}")
             subtitle = score.composer or "Unknown composer"
             if score.missing:
-                subtitle = f"{subtitle}  —  file missing"
+                subtitle = f"{subtitle}\nFile missing"
                 row.add_css_class("error")
             row.set_subtitle(subtitle)
 
@@ -185,7 +185,7 @@ class SetlistPage(Adw.NavigationPage):
     def _on_open(self, _button) -> None:
         playable = [s for s in self._scores if not s.missing]
         if not playable:
-            self.ctx.toast("Nothing to open — every file is missing")
+            self.ctx.toast("Nothing to open because every file is missing")
             return
         self.ctx.open_setlist(self.setlist_id, playable)
 
