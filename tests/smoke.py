@@ -4,7 +4,8 @@
 Builds the whole UI and shuts it down again. Catches the class of breakage
 that only shows up at widget-construction time - a renamed GTK method, a
 missing icon, a signal handler with the wrong signature - which importing
-the modules alone would not.
+the modules alone would not. Pages through two scores as well, because what
+a key shows depends on the window.
 
 Needs a display; CI runs it under xvfb.
 """
@@ -15,6 +16,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # Sandbox the XDG dirs before importing anything that reads them, so the
@@ -37,9 +39,11 @@ if missing is not None:
     print(f"dependency missing: {missing}", file=sys.stderr)
     raise SystemExit(1)
 
+import cairo  # noqa: E402
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from leggio.app import LeggioApp  # noqa: E402
+from leggio.scanner import index_file  # noqa: E402
 from leggio.ui.library import LibraryPage  # noqa: E402
 
 failures: list[str] = []
@@ -59,6 +63,20 @@ ALL_ICONS = sorted({
     for name in re.findall(r'"([a-z0-9-]+-symbolic)"', source.read_text())
 })
 
+# Keys pressed in a setlist of a score with 5 pages and one with 4, both in
+# two-page view, and the pages each key shows.
+PAGING = (
+    ("Home", [1, 2]), ("Right", [3, 4]), ("Right", [5]),
+    ("Right", [1, 2]), ("Right", [3, 4]),
+    # End shows the last two pages, and going back the same pairs again.
+    ("End", [3, 4]), ("Left", [1, 2]),
+    ("Left", [5]), ("Left", [3, 4]), ("Left", [1, 2]),
+    # With an odd number of pages the last one stands alone.
+    ("End", [5]), ("Left", [3, 4]), ("Left", [1, 2]),
+    # D switches to one page at a time.
+    ("d", [1]), ("End", [5]), ("Left", [4]),
+)
+
 
 def check_icons() -> None:
     theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
@@ -67,6 +85,48 @@ def check_icons() -> None:
     for name in ALL_ICONS:
         if not theme.has_icon(name):
             failures.append(f"icon not found: {name}")
+
+
+def wait_until(condition, what: str) -> None:
+    """Keep the app running until the condition holds."""
+    deadline = time.monotonic() + 10
+    while not condition():
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"waited too long for {what}")
+        if not GLib.MainContext.default().iteration(False):
+            time.sleep(0.005)
+
+
+def add_score(pages: int):
+    """A score with this many blank pages, added to the library."""
+    path = _sandbox / f"{pages} pages.pdf"
+    # So narrow that the next pages never fit below, whatever the window.
+    surface = cairo.PDFSurface(str(path), 100, 800)
+    for _ in range(pages):
+        surface.show_page()
+    surface.finish()
+    return app.db.get_score(index_file(app.db, path))
+
+
+def check_paging() -> None:
+    """Press the keys in PAGING and compare the pages on screen."""
+    scores = [add_score(5), add_score(4)]
+    for score in scores:
+        score.spread_override = "double"
+    app.window.open_setlist(0, scores)
+    viewer = app.window.navigation.get_visible_page()
+    wait_until(lambda: viewer._key_controller, "the viewer to open")
+    for name, expected in PAGING:
+        viewer._drawn_pages = []
+        viewer._key_controller.emit(
+            "key-pressed", Gdk.keyval_from_name(name), 0, Gdk.ModifierType(0)
+        )
+        wait_until(lambda: viewer._drawn_pages, f"the pages after {name}")
+        shown = [page + 1 for page in viewer._drawn_pages]
+        if shown != expected:
+            failures.append(f"{name} showed pages {shown}, not {expected}")
+    viewer.close_viewer()
+    wait_until(lambda: not viewer._key_controller, "the viewer to close")
 
 
 def inspect() -> bool:
@@ -86,6 +146,8 @@ def inspect() -> bool:
         print(f"  scores:    {window.library.store.n_total}")
         check_icons()
         print(f"  icons:     {len(ALL_ICONS)} found, {len(BUNDLED_ICONS)} bundled")
+        check_paging()
+        print(f"  paging:    {len(PAGING)} keys pressed")
     except Exception as exc:                      # noqa: BLE001
         failures.append(f"{type(exc).__name__}: {exc}")
     finally:

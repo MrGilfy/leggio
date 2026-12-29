@@ -567,13 +567,20 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
         if index != self.index:
             self._switch_score(index)
             if delta < 0:
-                # The previous score has a layout of its own. The automatic
-                # mode goes by the shape of the pages it ends on.
-                self.page = paging.last_screen(counts[index], 2)
-                step = 2 if self._spread_active(width, height) else 1
-                page = paging.last_screen(counts[index], step)
+                # The previous score has a layout of its own.
+                self._go_to_last_screen()
+                return True
         self.page = page
         return True
+
+    def _go_to_last_screen(self) -> None:
+        """Show the end of this score: the last page, or in a spread the
+        pages that paging forward ends on."""
+        count = self._page_count()
+        # The automatic mode goes by the shape of the pages it ends on.
+        self.page = paging.last_screen(count, 2)
+        step = 2 if self._spread_active(*self._device_size()) else 1
+        self.page = paging.last_screen(count, step)
 
     def _advance(self, amount: float) -> None:
         offset = self.offset + amount
@@ -852,7 +859,7 @@ class ViewerPage(AnnotateModeMixin, CropModeMixin, LinkModeMixin,
             self._sync_controls()
             return True
         if keyval == Gdk.KEY_End:
-            self.page = max(0, self._page_count() - 1)
+            self._go_to_last_screen()
             self.offset = 0.0
             self.area.queue_draw()
             self._sync_controls()
