@@ -3,7 +3,7 @@
 ## Checks
 
 These are the checks CI runs. They need ruff, pytest, pycairo and the GTK
-packages listed in the README.
+packages listed in [install.md](install.md#from-source).
 
 ```sh
 ruff check src tests

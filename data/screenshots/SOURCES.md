@@ -1,13 +1,13 @@
 # Screenshot sources
 
-The screenshots and `page-turns.gif` were taken from Leggio itself. Every
-score in them is public domain sheet music from the
+The screenshots here and the pictures in `docs/images` were taken from Leggio
+itself. Every score in them is public domain sheet music from the
 [Mutopia Project](https://www.mutopiaproject.org/), engraved by Mutopia's
 volunteers with LilyPond from the editions listed below. Each piece is
 marked "Public Domain" on its Mutopia page and in its PDF. No scan of a
 modern publisher's edition is used.
 
-Titles and composers were cleaned up for the library. The tags, setlist,
+Titles and composers were cleaned up for the library. The tags, setlists,
 bookmarks and markings were made up for the screenshots.
 
 | Piece | Composer | Mutopia | Engraved from | Licence |
@@ -25,4 +25,19 @@ bookmarks and markings were made up for the screenshots.
 | `viewer.png` | Für Elise, pages 1 and 2 |
 | `overview.png` | Piano Sonata No. 8 |
 | `viewer-night.png` | Clair de lune, pages 1 and 2 |
-| `page-turns.gif` | Piano Sonata No. 5 |
+
+The README uses the pictures in `docs/images`. Each has a light and a dark
+version:
+
+| Image | Shows |
+|---|---|
+| `clip-*.webp` | Piano Sonata No. 5, pages 1 to 4 |
+| `night-*.webp` | Gymnopédie No. 1, page 1 |
+| `overview-*.webp` | Clair de lune |
+| `write-*.webp` | Piano Sonata No. 5, page 2 |
+| `library-*.webp` | Clair de lune, Für Elise, Gymnopédie No. 1 and Invention No. 13 |
+
+`name-*.svg` shows the app icon beside the word "Leggio", which is drawn with
+outlines of [Quicksand](https://github.com/andrew-paglinawan/QuicksandFamily)
+(weight 562), Copyright 2011 The Quicksand Project Authors, SIL Open Font
+License 1.1.

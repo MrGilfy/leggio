@@ -84,7 +84,7 @@ def format_message(missing: str) -> str:
         f"  openSUSE          sudo zypper install {opensuse}",
         "",
         "Leggio needs PyGObject, pycairo, GTK 4, libadwaita and",
-        "poppler-glib. See the README for the full list.",
+        "poppler-glib. See docs/install.md for the full list.",
     ])
 
 
